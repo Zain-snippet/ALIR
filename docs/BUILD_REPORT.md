@@ -8,19 +8,33 @@ The CPU path uses Candle 0.11.1. The Windows worker runs as the current unelevat
 
 The CPU build covers this PC's Intel Core i5-7200U, 12 GB installed RAM, Windows 10 build 19045, and Intel HD Graphics 620. The available GPU has no Candle CUDA path. The optional Windows CUDA build uses exact DXGI LUID matching and a dedicated-memory preflight plus runtime monitoring. The model uses a single explicitly permitted device. Windows 11, CUDA execution, multiple physical adapters, and clean-install acceptance require separate validation. Intel and AMD GPU inference, layer splitting, GPU compute-rate enforcement, and temperature providers remain unsupported. [Candle quantized Qwen3 API](https://docs.rs/candle-transformers/0.11.1/candle_transformers/models/quantized_qwen3/struct.ModelWeights.html) · [CUDA Device Management](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__DEVICE.html)
 
+The portable deployment passed a desktop smoke test with the desktop and worker in the same directory. ALIR picked up the GGUF from the sibling `Models` directory, displayed the Intel HD 620 and Microsoft Basic Render Driver separately, and labeled their dedicated and shared memory independently. It accepted the CPU and RAM settings and loaded the model with the default 768-token context. Chat Workspace returned the correct result for `2 + 2`. With one inference thread, a 2,560 MiB RAM cap, a 384 MiB system reserve, and GPU inference disabled, Monitoring reported 7.9 tokens/s, 986 ms to first token, 10.81 seconds to load, and 2,257 MiB peak worker commit. The automated worker benchmark below used two threads.
+
 ### Desktop and dependency checks
 
 | Check | Result |
 | --- | --- |
 | `npm run check`, `npm run build` | Passed, with zero Svelte typecheck errors or warnings. |
 | Local Windows GNU desktop build | Passed. MinGW emitted the existing multiple-manifest resource warning. |
-| Local desktop tests | Passed settings persistence and offline download rejection before the app creates a model directory. |
+| Local desktop tests | Passed settings persistence, offline download rejection before file creation, and simulated memory-pressure stop and recovery. |
+| Local runtime tests | Passed 15 unit tests, two Windows named-pipe tests, worker crash and hang injection, and the real-model integration test under the default RAM cap. |
 | Hosted Windows MSVC checks | Passed runtime unit tests, the CUDA routing typecheck with the SDK-independent bindings, and the desktop and worker build. This was not a CUDA kernel build or a GPU execution test. [Windows CI](https://github.com/Zain-snippet/ALIR/actions/runs/52696506489) |
+| Offline installer | The updated Windows x64 NSIS package built and uploaded successfully. Clean installation on a fresh image remains unverified. [Installer workflow and artifact](https://github.com/Zain-snippet/ALIR/actions/runs/52699270444) |
 | Dependency audits | npm and RustSec reported zero known vulnerabilities. RustSec flagged the transitive `paste 1.0.15` macro crate as unmaintained. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2024-0436.html) |
+
+### Implementation and release status
+
+| Area | This deployment |
+| --- | --- |
+| Models and privacy | Versioned model catalog, SHA-256 gate, refusal when RAM headroom is too low, and offline generation verified. A consent-gated managed download and removal path is implemented. The online download and removal flow still needs an end-to-end test. |
+| Chat and worker lifecycle | Desktop reply, real worker streaming, cancellation and reuse after cancellation, context overflow, and injected crash and hang detection verified. |
+| Resource and adaptive control | CPU/RAM permission and Windows worker commit cap verified. Memory-pressure stop and recovery passed with simulated samples. Hardware temperature remains unavailable in this build, so inference uses conservative settings. |
+| GPU support | Adapters have independent permissions. The CPU build showed the Intel adapter and did not use it for inference. The optional CUDA route selects one NVIDIA adapter by its Windows identity. Multi-adapter routing and CUDA memory checks still require a physical test. Model sharding across GPUs is unsupported. |
+| Desktop and packaging | Model Library, Resource Control, Chat Workspace, and the local Monitoring benchmark verified on the deployed desktop. Guided setup and diagnostic export are implemented. The installer was packaged in CI. A clean install and a complete onboarding and export walkthrough remain open. |
 
 ### CPU engine measurements
 
-The local Candle worker loaded the verified GGUF in 13.3 seconds under a 2,304 MiB Windows process commit cap. It returned `2 + 2 = 4.`, refused a request that exceeded the 768-token context, cancelled an active response, and accepted another request in the same worker. The 32-token warm benchmark recorded 971 ms to first token, 5.53 tokens/s during decode, and 2,253 MiB peak worker commit with two inference threads. The initial 1,536 MiB test lost the worker during load. The revised defaults use a 2,560 MiB cap and reserve 384 MiB for the system. The preflight uses a conservative 2,432 MiB estimate at the default context.
+The initial 1,536 MiB cap stopped the worker during loading. A 2,304 MiB test then loaded the verified GGUF and produced `2 + 2 = 4.`. The 2,560 MiB default-cap test on this PC loaded in 7.98 seconds. It generated 32 benchmark tokens at 11.35 tokens/s during decode, reached the first token in 773 ms, and recorded 2,254 MiB of peak worker commit. That run used two inference threads and a 768-token context. It also refused an overlong request, cancelled an active response, and accepted a follow-up in the same worker. The app reserves 384 MiB for the system by default. Preflight estimates 2,432 MiB for this model at the default context.
 
 The official Windows mistral.rs 0.9.5 CPU artifact matched the SHA-256 published in its release metadata. Its offline benchmark loaded the existing GGUF with a 768-token context limit. One measured pass produced 6.53 seconds to first token for 24 synthetic input tokens and 3.4 tokens/s for a 16-token decode at context depth 24. This was a smoke measurement on a workstation that was also compiling. It does not establish a like-for-like throughput ranking for the two engines. [mistral.rs benchmark options](https://docs.mistralrs.dev/reference/cli/bench/)
 
@@ -36,11 +50,13 @@ The official Windows mistral.rs 0.9.5 CPU artifact matched the SHA-256 published
 
 ## Previous foundation checkpoint
 
-## Scope
+The sections below preserve the results and open work at the earlier foundation checkpoint. The current deployment and remaining hardware tests are documented above.
+
+### Scope
 
 This checkpoint covers Phase 0 environment discovery, the ticket 001 foundation, the ticket 002 hardware diagnostics and telemetry foundation, and the permission-settings portion of ticket 003. The desktop shell takes its sidebar, dashboard, colors, and panel names from the supplied HTML. The [reference UI](../ui/ALIR%20Interactive%20Desktop%20GUI.html) stays outside the packaged frontend.
 
-## Environment
+### Environment
 
 | Component | Local observation |
 | --- | --- |
@@ -56,13 +72,13 @@ This checkpoint covers Phase 0 environment discovery, the ticket 001 foundation,
 
 Tauri documents [the full Windows MSVC prerequisites](https://v2.tauri.app/start/prerequisites/). The repository includes a Windows MSVC workflow to provide a repeatable build path.
 
-## Phase 0
+### Phase 0
 
 The V1 release gate requires Windows 10 and 11, different memory tiers, and several GPU configurations. The available host exposes one Intel integrated adapter. Validating discrete and hybrid adapters, disabled-device behavior on a multi-adapter system, per-device memory limits, and a clean install on the target matrix requires access to other machines.
 
 Candle and mistral.rs were reviewed as CPU candidates. The engine selection gate remains open. It requires both engines running the same local model, quantization, context, and prompt, with load time, time to first token, tokens per second, peak memory, cancellation latency, sustained stability, and offline behavior measured on a comparable baseline. The current worker only performs an IPC probe. [Candle installation](https://huggingface.github.io/candle/guide/installation.html) and [mistral.rs hardware support](https://docs.mistralrs.dev/reference/hardware-support/) describe their toolchain and hardware requirements.
 
-## Checks
+### Checks
 
 | Check | Result |
 | --- | --- |
@@ -74,7 +90,7 @@ Candle and mistral.rs were reviewed as CPU candidates. The engine selection gate
 | Local MSVC linker probe | Blocked by missing `link.exe` and Windows SDK. |
 | GitHub Actions MSVC workflow | The [foundation build](https://github.com/Zain-snippet/ALIR/actions/runs/52689028882), [diagnostics build](https://github.com/Zain-snippet/ALIR/actions/runs/52689773739), and [resource settings build](https://github.com/Zain-snippet/ALIR/actions/runs/52690486213) passed. The final run built the desktop and worker, passed runtime unit tests, and verified the desktop settings file can be replaced and preserves CPU and RAM settings while discarding session GPU choices. GitHub emitted a Node.js 20 action-runtime deprecation annotation for checkout and setup-node. |
 
-## Acceptance review
+### Acceptance review
 
 | Area | Status |
 | --- | --- |
@@ -92,7 +108,7 @@ Telemetry keeps up to 60 one-second samples in memory. The platform supplies CPU
 
 CPU and RAM settings persist locally in a versioned settings file written through a same-directory temporary file. GPU decisions are session-scoped because DXGI adapter LUIDs do not provide a stable hardware identity across restarts. Settings validation rejects disabled and unknown devices at the permission gate and does not grant CPU or RAM access as a fallback. The worker can currently process only the connection probe, so permission checks have no inference or allocation side effects.
 
-## Work remaining
+### Work remaining at the foundation checkpoint
 
 - Complete ticket 002 with driver and sensor providers, refresh on Windows hardware and power events, and live per-adapter counters.
 - Complete ticket 003 with runtime enforcement and verify separate adapter permissions and fallback on a multi-adapter host.
