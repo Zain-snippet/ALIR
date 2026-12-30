@@ -7,6 +7,12 @@ on:
   pull_request:
     branches: [main]
     paths-ignore: ['docs/**', 'README.md']
+  workflow_dispatch:
+    inputs:
+      installer:
+        description: Build the portable-model Windows installer
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -36,7 +42,19 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run runtime unit tests
         run: cargo test --locked -p alir-runtime --lib
+      - name: Typecheck CUDA adapter routing
+        run: cargo check --locked -p alir-runtime --features cuda-routing
       - name: Build the desktop and worker
         run: cargo build --locked --workspace
       - name: Test desktop settings persistence
         run: cargo test --locked -p alir-desktop --bin alir-desktop
+      - name: Build offline Windows installer
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.installer }}
+        run: ./scripts/Build-Installer.ps1
+      - name: Retain Windows installer
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.installer }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ALIR-windows-x64-setup
+          path: target/x86_64-pc-windows-msvc/release/bundle/nsis/*.exe
+          if-no-files-found: error

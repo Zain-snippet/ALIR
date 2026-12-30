@@ -1,0 +1,13 @@
+{
+  "version": 1,
+  "model": {
+    "id": "qwen3-0.6b-q4-k-m",
+    "name": "Qwen3 0.6B",
+    "fileName": "Qwen3-0.6B-Q4_K_M.gguf",
+    "modelBytes": 396705472,
+    "sha256": "ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a",
+    "architecture": "qwen3",
+    "quantization": "Q4_K_M",
+    "downloadUrl": "https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/resolve/main/Qwen3-0.6B-Q4_K_M.gguf"
+  }
+}

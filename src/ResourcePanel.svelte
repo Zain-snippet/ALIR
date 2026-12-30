@@ -88,14 +88,14 @@
       <legend>CPU</legend>
       <label><input type="checkbox" bind:checked={draft.cpu.allowed} /> Allow CPU inference</label>
       <label>Maximum CPU threads <input type="number" min="1" max={logicalProcessors ?? undefined} step="1" required bind:value={draft.cpu.maxThreads} /></label>
-      <p>CPU limit enforcement is unsupported in this build.</p>
+      <p>The runtime applies the allowed thread ceiling at model load. This setting does not cap the CPU percentage.</p>
     </fieldset>
     <fieldset disabled={saving || storageError}>
       <legend>System RAM</legend>
       <label><input type="checkbox" bind:checked={draft.ram.allowed} /> Allow model memory</label>
       <label>Budget (MiB) <input type="number" min="1" step="1" required bind:value={draft.ram.budgetMib} /></label>
       <label>Reserve (MiB) <input type="number" min="0" step="1" required bind:value={draft.ram.reserveMib} /></label>
-      <p>RAM limit enforcement is unsupported in this build.</p>
+      <p>Windows enforces the model worker’s committed memory limit.</p>
     </fieldset>
     {#each draft.gpus as gpu (gpu.adapterId)}
       <fieldset disabled={saving || storageError}>
@@ -107,7 +107,7 @@
           const value = event.currentTarget.valueAsNumber;
           gpu.computePercent = Number.isNaN(value) ? null : value;
         }} /></label>
-        <p>GPU memory and compute limit enforcement is unsupported in this build.</p>
+        <p>CUDA builds check dedicated memory before load and monitor it during generation. Compute targets are unsupported.</p>
       </fieldset>
     {/each}
     {#if adapters === null}<p>GPU inventory is unavailable.</p>{/if}

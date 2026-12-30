@@ -1,5 +1,15 @@
 # ALIR V1 build report
 
+## Local Qwen3 deployment
+
+The current implementation recognizes the Unsloth Qwen3 0.6B Q4_K_M file supplied under the workspace's `Models` directory. Its size is 396,705,472 bytes and its SHA-256 is `ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a`. The worker verifies this digest on the file handle used to load the weights. The tokenizer is read from GGUF metadata. The model artifact is excluded from Git and installers. [Publisher file listing](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/blob/main/Qwen3-0.6B-Q4_K_M.gguf)
+
+The CPU path uses Candle 0.11.1. The Windows worker runs as the current unelevated user over authenticated, bounded named pipes. The desktop process has no transformer dependency in its standalone build. Loading requires opt-in CPU and RAM permission, caps worker committed memory with a Windows Job Object, and checks the estimated weights, float embeddings, context cache, and workspace against current headroom. The worker streams text, checks for cancellation between prefill chunks and decoding steps, and refuses requests that exceed the selected context.
+
+The CPU build covers this PC's Intel Core i5-7200U, 12 GB installed RAM, Windows 10 build 19045, and Intel HD Graphics 620. The available GPU has no Candle CUDA path. The optional Windows CUDA build uses exact DXGI LUID matching and a dedicated-memory preflight plus runtime monitoring. The model uses a single explicitly permitted device. Windows 11, CUDA execution, multiple physical adapters, and clean-install acceptance require separate validation. Intel and AMD GPU inference, layer splitting, GPU compute-rate enforcement, and temperature providers remain unsupported. [Candle quantized Qwen3 API](https://docs.rs/candle-transformers/0.11.1/candle_transformers/models/quantized_qwen3/struct.ModelWeights.html) · [CUDA Device Management](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__DEVICE.html)
+
+## Previous foundation checkpoint
+
 ## Scope
 
 This checkpoint covers Phase 0 environment discovery, the ticket 001 foundation, the ticket 002 hardware diagnostics and telemetry foundation, and the permission-settings portion of ticket 003. The desktop shell takes its sidebar, dashboard, colors, and panel names from the supplied HTML. The [reference UI](../ui/ALIR%20Interactive%20Desktop%20GUI.html) stays outside the packaged frontend.

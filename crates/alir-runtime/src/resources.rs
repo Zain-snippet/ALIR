@@ -49,8 +49,8 @@ impl Default for ResourcePermissions {
             },
             ram: RamPermission {
                 allowed: false,
-                budget_mib: 1024,
-                reserve_mib: 512,
+                budget_mib: 1536,
+                reserve_mib: 384,
             },
             gpus: Vec::new(),
         }
@@ -72,7 +72,7 @@ impl ResourcePermissions {
         if self.cpu.max_threads == 0 || self.cpu.max_threads > detected_threads {
             return Err("The CPU thread budget exceeds detected capacity");
         }
-        let reserve = u64::from(self.ram.reserve_mib) * MIB;
+        let reserve = u64::from(self.ram.reserve_mib.max(128)) * MIB;
         let remaining = available_bytes.saturating_sub(reserve);
         let memory_bytes = remaining.min(u64::from(self.ram.budget_mib) * MIB);
         if memory_bytes == 0 {
@@ -117,13 +117,14 @@ mod tests {
         permissions.ram.allowed = true;
         assert_eq!(
             permissions.cpu_limits(8, 4096 * MIB).unwrap().memory_bytes,
-            1024 * MIB
+            1536 * MIB
         );
     }
 
     #[test]
     fn memory_pressure_respects_the_user_reserve() {
         let mut permissions = ResourcePermissions::default();
+        permissions.ram.reserve_mib = 512;
         permissions.cpu.allowed = true;
         permissions.ram.allowed = true;
         assert_eq!(

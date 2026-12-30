@@ -1,8 +1,8 @@
 # ALIR — Adaptive Local AI Runtime
 
-ALIR is a Windows desktop runtime project for running AI models locally with hardware-aware resource controls. The current development checkpoint includes the Windows worker connection check, live hardware diagnostics, and local resource settings. Model inference and the installer are still pending.
+ALIR runs the cataloged Qwen3 0.6B Q4_K_M GGUF locally in an isolated Windows worker. The desktop offers hardware diagnostics, explicit resource permissions, a model library, streamed chat, monitoring, and a local benchmark.
 
-## Planned V1 panels
+## Desktop panels
 
 The V1 design centers on a desktop workspace with six panels:
 
@@ -15,12 +15,14 @@ The V1 design centers on a desktop workspace with six panels:
 | Monitoring | Inspect device telemetry and adaptive controller activity. |
 | About & Diagnostics | Review hardware capabilities and export sanitized diagnostics with consent. |
 
-## Planned V1 walkthrough
+## Using a local model
 
-1. Scan the PC and review hardware capabilities.
-2. Choose resource permissions and a compatible local model.
-3. Load the model and start a chat.
-4. Monitor usage and adjust budgets as needed.
+1. Open **Resource Control**, enable CPU inference and model memory, then apply. The defaults allow one inference thread and up to 1,536 MiB of worker commit, with 384 MiB reserved for the system.
+2. Open **Model Library**, confirm the path to `Qwen3-0.6B-Q4_K_M.gguf`, and select **Load model**. ALIR checks the file’s SHA-256 and available RAM before inference. The default context is 768 tokens.
+3. Open **Chat Workspace** to send a prompt, or **Monitoring** to run a local benchmark.
+4. Use **Stop** during generation. If the worker stops unexpectedly, return to the model library and reload it manually.
+
+Offline mode starts enabled. The worker reads its tokenizer from the verified GGUF. The model file stays outside the repository and the installer.
 
 ## V1 architecture
 
@@ -33,10 +35,11 @@ Build from the repository root with Node.js, WebView2, and the stable x64 MSVC R
 ```powershell
 npm ci
 npm run check
-npm run build
-cargo +stable-x86_64-pc-windows-msvc test --locked -p alir-runtime
-cargo +stable-x86_64-pc-windows-msvc build --locked --workspace
-.\target\debug\alir-desktop.exe
+.\scripts\Deploy-Local.ps1 -Build
 ```
 
-See the [build report](docs/BUILD_REPORT.md) for test results and remaining work, the [V1 plan](docs/ALIR_FINAL_V1_PLAN.md) for release criteria, and [the reference UI](ui/ALIR%20Interactive%20Desktop%20GUI.html) for the design prototype.
+The script stages the desktop and optimized worker next to each other in `../ALIR-App`. Open `alir-desktop.exe` there. ALIR can discover a model in the sibling `Models/Qwen3-0.6B-Q4_K_M` folder. You can also set `ALIR_MODEL_FILE` or enter its location in the desktop.
+
+The CPU build enumerates and displays all Windows adapters. An optional CUDA build matches the selected NVIDIA adapter’s Windows identity to a CUDA device and monitors the selected device’s dedicated-memory budget. Each loaded model uses one device. CUDA execution and other adapter combinations require hardware verification. [Build report](docs/BUILD_REPORT.md)
+
+Use [Build-Installer.ps1](scripts/Build-Installer.ps1) on an MSVC-equipped Windows build machine for the NSIS package with an offline WebView2 installer. The [V1 plan](docs/ALIR_FINAL_V1_PLAN.md) contains the release criteria. The [reference UI](ui/ALIR%20Interactive%20Desktop%20GUI.html) remains a design artifact.

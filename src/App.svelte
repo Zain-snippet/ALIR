@@ -3,16 +3,21 @@
   import { onMount } from 'svelte';
   import { gib, readTelemetry, scanHardware, temperature, type HardwareReport, type TelemetrySample } from './hardware';
   import ResourcePanel from './ResourcePanel.svelte';
+  import RuntimePanels from './RuntimePanels.svelte';
 
   let status = $state('Connecting to the worker…');
   let failure = $state(false);
   let checking = $state(false);
-  let page = $state<'dashboard' | 'diagnostics' | 'resources'>('dashboard');
+  let page = $state<'dashboard' | 'diagnostics' | 'resources' | 'chat' | 'models' | 'monitoring'>('dashboard');
   let report = $state<HardwareReport>();
   let telemetry = $state<TelemetrySample>();
+  let history = $state<TelemetrySample[]>([]);
   let diagnosticsError = $state('');
   let telemetryError = $state('');
   let scanning = $state(false);
+  let exportConsent = $state(false);
+  let exportStatus = $state('');
+  let exporting = $state(false);
   let memory = $derived(telemetry?.memory.confidence === 'Valid' ? telemetry.memory.value : null);
   let cpu = $derived(telemetry?.cpuPercent.confidence === 'Valid' ? telemetry.cpuPercent.value : null);
 
@@ -26,6 +31,20 @@
       diagnosticsError = String(error);
     } finally {
       scanning = false;
+    }
+  }
+
+  async function exportDiagnostics() {
+    exporting = true;
+    exportStatus = '';
+    try {
+      const path = await invoke<string>('export_diagnostics', { consent: exportConsent });
+      exportStatus = `Saved locally to ${path}`;
+      exportConsent = false;
+    } catch (error) {
+      exportStatus = String(error);
+    } finally {
+      exporting = false;
     }
   }
 
@@ -52,6 +71,7 @@
         const samples = await readTelemetry();
         if (active) {
           telemetry = samples[samples.length - 1];
+          history = samples;
           telemetryError = '';
         }
       } catch (error) {
@@ -78,7 +98,10 @@
     <div class="brand"><span class="mark" aria-hidden="true">A</span> ALIR</div>
     <nav aria-label="Panels">
       <button class={{ active: page === 'dashboard' }} aria-current={page === 'dashboard' ? 'page' : undefined} onclick={() => { page = 'dashboard'; }}>Dashboard</button>
+      <button class={{ active: page === 'chat' }} aria-current={page === 'chat' ? 'page' : undefined} onclick={() => { page = 'chat'; }}>Chat Workspace</button>
+      <button class={{ active: page === 'models' }} aria-current={page === 'models' ? 'page' : undefined} onclick={() => { page = 'models'; }}>Model Library</button>
       <button class={{ active: page === 'resources' }} aria-current={page === 'resources' ? 'page' : undefined} onclick={() => { page = 'resources'; }}>Resource Control</button>
+      <button class={{ active: page === 'monitoring' }} aria-current={page === 'monitoring' ? 'page' : undefined} onclick={() => { page = 'monitoring'; }}>Monitoring</button>
       <button class={{ active: page === 'diagnostics' }} aria-current={page === 'diagnostics' ? 'page' : undefined} onclick={() => { page = 'diagnostics'; }}>About & Diagnostics</button>
     </nav>
   </aside>
@@ -111,10 +134,16 @@
       {:else}
         <ResourcePanel adapters={report?.adapters ?? null} logicalProcessors={report?.logicalProcessors ?? null} />
       {/if}
-    {:else}
+    {:else if page === 'diagnostics'}
       <h1>About & Diagnostics</h1>
       <p class="intro">Windows hardware and sensor availability</p>
       <button onclick={scan} disabled={scanning}>{scanning ? 'Scanning…' : 'Rescan hardware'}</button>
+      <section aria-label="Local diagnostic export">
+        <label><input type="checkbox" bind:checked={exportConsent} /> Save a hardware summary on this PC</label>
+        <p class="muted">The summary omits prompts, model paths, and adapter instance identifiers.</p>
+        <button onclick={exportDiagnostics} disabled={!exportConsent || exporting}>Export diagnostics</button>
+        {#if exportStatus}<p role="status">{exportStatus}</p>{/if}
+      </section>
       {#if diagnosticsError}<p class="failure" role="status">{diagnosticsError}</p>{/if}
       {#if report}
         <section aria-labelledby="system">
@@ -152,6 +181,7 @@
         </section>
       {/if}
     {/if}
+    <RuntimePanels {page} {report} {history} navigate={(next) => { page = next; }} />
   </main>
 </div>
 

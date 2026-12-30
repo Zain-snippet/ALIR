@@ -1,7 +1,9 @@
+use crate::chat::{Generate, GenerationStats};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
+use std::path::PathBuf;
 
-pub const VERSION: u16 = 1;
+pub const VERSION: u16 = 2;
 pub const MAX_FRAME: usize = 64 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -16,6 +18,28 @@ pub struct Request {
 #[serde(rename_all = "snake_case")]
 pub enum Command {
     Probe,
+    Load(Load),
+    Generate(Generate),
+    Cancel,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Load {
+    pub path: PathBuf,
+    pub context: usize,
+    pub threads: u32,
+    pub device: Placement,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
+pub enum Placement {
+    Cpu,
+    Cuda {
+        adapter_id: String,
+        memory_bytes: u64,
+    },
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -26,24 +50,29 @@ pub struct Response {
     pub result: Reply,
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     Ready,
+    Loaded { load_ms: u64 },
+    Text(String),
+    Done(GenerationStats),
+    Error(String),
+    Stopped(String),
 }
 
 pub fn serve(stream: &mut (impl Read + Write)) -> io::Result<()> {
     let request: Request = read_message(stream)?;
     validate_identity(request.version, request.id, 1)?;
-    let result = match request.command {
-        Command::Probe => Reply::Ready,
-    };
+    if !matches!(request.command, Command::Probe) {
+        return Err(invalid("worker handshake requires Probe"));
+    }
     write_message(
         stream,
         &Response {
             version: VERSION,
             id: request.id,
-            result,
+            result: Reply::Ready,
         },
     )
 }
@@ -61,10 +90,11 @@ pub fn probe(stream: &mut (impl Read + Write)) -> io::Result<()> {
     validate_identity(response.version, response.id, 1)?;
     match response.result {
         Reply::Ready => Ok(()),
+        _ => Err(invalid("unexpected worker handshake reply")),
     }
 }
 
-fn validate_identity(version: u16, id: u64, expected_id: u64) -> io::Result<()> {
+pub(crate) fn validate_identity(version: u16, id: u64, expected_id: u64) -> io::Result<()> {
     if version != VERSION || id == 0 || id != expected_id {
         return Err(invalid("IPC version or request ID mismatch"));
     }
@@ -161,9 +191,7 @@ mod tests {
         let mut exchange = Cursor::new(bytes);
         serve(&mut exchange).unwrap();
         let reply: Response = read_message(&mut &exchange.into_inner()[request_len..]).unwrap();
-        assert_eq!(
-            (reply.version, reply.id, reply.result),
-            (VERSION, 1, Reply::Ready)
-        );
+        assert_eq!((reply.version, reply.id), (VERSION, 1));
+        assert!(matches!(reply.result, Reply::Ready));
     }
 }

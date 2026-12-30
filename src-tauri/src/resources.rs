@@ -8,7 +8,7 @@ use std::{
     fs::{File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use tauri::State;
 
@@ -26,7 +26,7 @@ struct Preferences {
 
 pub struct ResourceState {
     path: PathBuf,
-    permissions: Mutex<ResourcePermissions>,
+    permissions: Arc<Mutex<ResourcePermissions>>,
     load_error: Option<String>,
 }
 
@@ -42,9 +42,13 @@ impl ResourceState {
         };
         Self {
             path,
-            permissions: Mutex::new(permissions),
+            permissions: Arc::new(Mutex::new(permissions)),
             load_error,
         }
+    }
+
+    pub fn shared_permissions(&self) -> Arc<Mutex<ResourcePermissions>> {
+        self.permissions.clone()
     }
 }
 
@@ -71,10 +75,12 @@ pub fn resource_permissions(resources: State<'_, ResourceState>) -> Result<Resou
 pub async fn apply_resource_permissions(
     resources: State<'_, ResourceState>,
     hardware: State<'_, Diagnostics>,
+    inference: State<'_, crate::inference::Inference>,
     permissions: ResourcePermissions,
 ) -> Result<ResourceView, String> {
     let report = hardware_report(hardware).await?;
     let settings = validate(permissions, &report)?;
+    let mut session = inference.lock_session()?;
     let mut current = resources
         .permissions
         .lock()
@@ -85,6 +91,9 @@ pub async fn apply_resource_permissions(
         ));
     }
     write_preferences(&resources.path, &settings).map_err(|error| error.to_string())?;
+    if *current != settings {
+        inference.clear_for_policy_change(&mut session)?;
+    }
     *current = settings.clone();
     Ok(ResourceView {
         permissions: settings,
@@ -191,6 +200,10 @@ fn write_preferences(path: &Path, settings: &ResourcePermissions) -> io::Result<
         resources,
     })
     .map_err(io::Error::other)?;
+    write_atomic(path, &data)
+}
+
+pub fn write_atomic(path: &Path, data: &[u8]) -> io::Result<()> {
     let mut random = [0u8; 8];
     getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
     let temporary = path.with_extension(format!("{:016x}.tmp", u64::from_le_bytes(random)));
@@ -198,7 +211,7 @@ fn write_preferences(path: &Path, settings: &ResourcePermissions) -> io::Result<
         .create_new(true)
         .write(true)
         .open(&temporary)?;
-    let written = file.write_all(&data).and_then(|()| file.sync_all());
+    let written = file.write_all(data).and_then(|()| file.sync_all());
     drop(file);
     let result = written.and_then(|()| std::fs::rename(&temporary, path));
     if result.is_err() {

@@ -1,18 +1,31 @@
-use crate::protocol;
+use crate::{
+    chat::{Generate, GenerationStats},
+    protocol::{self, Load, Reply, Request, Response, VERSION},
+};
+#[cfg(feature = "worker")]
+use crate::{
+    engine::{Model, Progress},
+    protocol::Placement,
+};
 use std::{
     ffi::c_void,
-    fs::{File, OpenOptions},
+    fs::File,
     io,
     os::windows::{
-        fs::OpenOptionsExt,
-        io::{AsRawHandle, FromRawHandle},
+        io::{AsRawHandle, FromRawHandle, OwnedHandle},
+        process::CommandExt,
     },
     path::Path,
     process::{Child, Command, Stdio},
-    sync::mpsc,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        mpsc,
+    },
     thread,
     time::{Duration, Instant},
 };
+#[cfg(feature = "worker")]
+use std::{fs::OpenOptions, os::windows::fs::OpenOptionsExt};
 use windows_sys::Win32::{
     Foundation::{
         CloseHandle, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, ERROR_PIPE_LISTENING, HANDLE,
@@ -25,18 +38,26 @@ use windows_sys::Win32::{
         GetTokenInformation, PSECURITY_DESCRIPTOR, SECURITY_ATTRIBUTES, TOKEN_ELEVATION,
         TOKEN_QUERY, TOKEN_USER, TokenElevation, TokenUser,
     },
-    Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
-        SECURITY_SQOS_PRESENT,
-    },
+    Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
     System::{
+        JobObjects::{
+            AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_ACTIVE_PROCESS,
+            JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_PROCESS_MEMORY,
+            JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+            QueryInformationJobObject, SetInformationJobObject,
+        },
         Pipes::{
-            ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId,
-            GetNamedPipeServerProcessId, PIPE_NOWAIT, PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE,
-            PIPE_WAIT, SetNamedPipeHandleState,
+            ConnectNamedPipe, CreateNamedPipeW, GetNamedPipeClientProcessId, PIPE_NOWAIT,
+            PIPE_REJECT_REMOTE_CLIENTS, PIPE_TYPE_BYTE, PIPE_WAIT, PeekNamedPipe,
+            SetNamedPipeHandleState,
         },
         Threading::{GetCurrentProcess, OpenProcessToken},
     },
+};
+#[cfg(feature = "worker")]
+use windows_sys::Win32::{
+    Storage::FileSystem::{SECURITY_IDENTIFICATION, SECURITY_SQOS_PRESENT},
+    System::Pipes::GetNamedPipeServerProcessId,
 };
 
 const TIMEOUT: Duration = Duration::from_secs(5);
@@ -172,8 +193,8 @@ fn create_pipe(name: &str) -> io::Result<File> {
             PIPE_ACCESS_DUPLEX | FILE_FLAG_FIRST_PIPE_INSTANCE,
             PIPE_TYPE_BYTE | PIPE_NOWAIT | PIPE_REJECT_REMOTE_CLIENTS,
             1,
-            64 * 1024,
-            64 * 1024,
+            (protocol::MAX_FRAME + 4) as u32,
+            (protocol::MAX_FRAME + 4) as u32,
             0,
             &security,
         )
@@ -227,21 +248,8 @@ fn connect(pipe: &File, worker: &mut Child, deadline: Instant) -> io::Result<()>
 }
 
 pub fn probe_worker(executable: &Path) -> io::Result<()> {
-    let mut random = [0; 16];
-    getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
-    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
-    let name = format!("{PIPE_PREFIX}{suffix}");
-    let mut pipe = create_pipe(&name)?;
-    let mut worker = Worker(
-        Command::new(executable)
-            .args([&name, &std::process::id().to_string()])
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()?,
-    );
+    let (mut pipe, worker) = open_worker(executable, None)?;
     let deadline = Instant::now() + TIMEOUT;
-    connect(&pipe, &mut worker.0, deadline)?;
 
     let (result_tx, result_rx) = mpsc::sync_channel(1);
     let exchange = thread::spawn(move || {
@@ -262,6 +270,32 @@ pub fn probe_worker(executable: &Path) -> io::Result<()> {
     result?
 }
 
+fn open_worker(executable: &Path, threads: Option<u32>) -> io::Result<(File, Worker)> {
+    let mut random = [0; 16];
+    getrandom::fill(&mut random).map_err(|error| io::Error::other(error.to_string()))?;
+    let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+    let name = format!("{PIPE_PREFIX}{suffix}");
+    let pipe = create_pipe(&name)?;
+    let mut command = Command::new(executable);
+    command
+        .creation_flags(0x08000000)
+        .args([&name, &std::process::id().to_string()])
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    if let Some(threads) = threads {
+        command
+            .env("RAYON_NUM_THREADS", threads.to_string())
+            .env("TOKENIZERS_PARALLELISM", "false");
+    }
+    let mut worker = Worker(command.spawn()?);
+    let deadline = Instant::now() + TIMEOUT;
+    connect(&pipe, &mut worker.0, deadline)?;
+
+    Ok((pipe, worker))
+}
+
+#[cfg(feature = "worker")]
 pub fn run_worker(name: &str, parent_pid: u32) -> io::Result<()> {
     let valid = name.strip_prefix(PIPE_PREFIX).is_some_and(|suffix| {
         suffix.len() == 32 && suffix.bytes().all(|byte| byte.is_ascii_hexdigit())
@@ -281,5 +315,363 @@ pub fn run_worker(name: &str, parent_pid: u32) -> io::Result<()> {
     if peer != parent_pid {
         return Err(denied("unexpected named pipe server"));
     }
-    protocol::serve(&mut pipe)
+    serve_session(&mut pipe)
+}
+
+fn attach_memory_job(worker: &Worker, memory_bytes: u64) -> io::Result<OwnedHandle> {
+    let cap = usize::try_from(memory_bytes).map_err(io::Error::other)?;
+    if cap == 0 {
+        return Err(denied("Worker requires a positive RAM limit"));
+    }
+    // SAFETY: the job is unnamed and uses default non-inheritable security attributes.
+    let handle = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+    if handle.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: the newly created job handle is owned by the caller.
+    let job = unsafe { OwnedHandle::from_raw_handle(handle) };
+    let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+    limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        | JOB_OBJECT_LIMIT_PROCESS_MEMORY
+        | JOB_OBJECT_LIMIT_ACTIVE_PROCESS;
+    limits.BasicLimitInformation.ActiveProcessLimit = 1;
+    limits.ProcessMemoryLimit = cap;
+    // SAFETY: both handles are live and the structure matches the selected information class.
+    checked(unsafe {
+        SetInformationJobObject(
+            job.as_raw_handle(),
+            JobObjectExtendedLimitInformation,
+            (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+            std::mem::size_of_val(&limits) as u32,
+        )
+    })?;
+    checked(unsafe { AssignProcessToJobObject(job.as_raw_handle(), worker.0.as_raw_handle()) })
+        .map_err(|error| {
+            io::Error::other(format!(
+                "Windows could not enforce the worker RAM budget: {error}"
+            ))
+        })?;
+    Ok(job)
+}
+
+pub struct Session {
+    pipe: File,
+    _worker: Worker,
+    job: OwnedHandle,
+    next_id: u64,
+}
+
+#[derive(Debug)]
+pub enum SessionError {
+    Worker(io::Error),
+    Request(String),
+}
+
+impl std::fmt::Display for SessionError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Worker(error) => write!(f, "Worker stopped: {error}"),
+            Self::Request(message) => f.write_str(message),
+        }
+    }
+}
+
+impl std::error::Error for SessionError {}
+
+impl From<io::Error> for SessionError {
+    fn from(error: io::Error) -> Self {
+        Self::Worker(error)
+    }
+}
+
+impl Session {
+    pub fn load(
+        executable: &Path,
+        request: Load,
+        memory_bytes: u64,
+    ) -> Result<(Self, u64), SessionError> {
+        let (pipe, worker) = open_worker(executable, Some(request.threads))?;
+        let job = attach_memory_job(&worker, memory_bytes)?;
+        let mut session = Self {
+            pipe,
+            _worker: worker,
+            job,
+            next_id: 1,
+        };
+        let hello = session.send(protocol::Command::Probe)?;
+        if !matches!(
+            session.wait_reply(hello, Duration::from_secs(10))?,
+            Reply::Ready
+        ) {
+            return Err(io::Error::other("Expected a worker handshake").into());
+        }
+        let id = session.send(protocol::Command::Load(request))?;
+        match session.wait_reply(id, Duration::from_secs(120))? {
+            Reply::Loaded { load_ms } => Ok((session, load_ms)),
+            Reply::Error(error) => Err(SessionError::Request(error)),
+            _ => Err(io::Error::other("Expected a model load reply").into()),
+        }
+    }
+
+    pub fn generate(
+        &mut self,
+        request: Generate,
+        cancel: &AtomicBool,
+        mut text: impl FnMut(String) -> bool,
+    ) -> Result<GenerationStats, SessionError> {
+        let id = self.send(protocol::Command::Generate(request))?;
+        let deadline = Instant::now() + Duration::from_secs(600);
+        let mut cancel_deadline = None;
+        let mut sink_open = true;
+        loop {
+            if cancel_deadline.is_none() && (cancel.load(Ordering::Acquire) || !sink_open) {
+                self.write(id, protocol::Command::Cancel)?;
+                cancel_deadline = Some(Instant::now() + Duration::from_secs(15));
+            }
+            if let Some(response) = available::<Response>(&mut self.pipe)? {
+                protocol::validate_identity(response.version, response.id, id)?;
+                match response.result {
+                    Reply::Text(chunk) => {
+                        sink_open = sink_open && text(chunk);
+                    }
+                    Reply::Done(mut stats) => {
+                        stats.peak_worker_commit_mib = self.peak_commit_mib();
+                        return Ok(stats);
+                    }
+                    Reply::Error(error) => return Err(SessionError::Request(error)),
+                    Reply::Stopped(error) => return Err(io::Error::other(error).into()),
+                    _ => return Err(io::Error::other("Unexpected reply during generation").into()),
+                }
+            }
+            let now = Instant::now();
+            if now >= deadline || cancel_deadline.is_some_and(|limit| now >= limit) {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Inference did not respond before its deadline",
+                )
+                .into());
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn peak_commit_mib(&self) -> Option<u64> {
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        // SAFETY: info is writable and matches the job information class and size.
+        let result = unsafe {
+            QueryInformationJobObject(
+                self.job.as_raw_handle(),
+                JobObjectExtendedLimitInformation,
+                (&mut info as *mut JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(),
+                std::mem::size_of_val(&info) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        (result != 0).then(|| (info.PeakProcessMemoryUsed as u64).div_ceil(1024 * 1024))
+    }
+
+    fn send(&mut self, command: protocol::Command) -> io::Result<u64> {
+        let id = self.next_id;
+        self.next_id = id
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("IPC request IDs exhausted"))?;
+        self.write(id, command)?;
+        Ok(id)
+    }
+
+    fn write(&mut self, id: u64, command: protocol::Command) -> io::Result<()> {
+        protocol::write_message(
+            &mut self.pipe,
+            &Request {
+                version: VERSION,
+                id,
+                command,
+            },
+        )
+    }
+
+    fn wait_reply(&mut self, id: u64, timeout: Duration) -> io::Result<Reply> {
+        let deadline = Instant::now() + timeout;
+        loop {
+            if let Some(reply) = available::<Response>(&mut self.pipe)? {
+                protocol::validate_identity(reply.version, reply.id, id)?;
+                return Ok(reply.result);
+            }
+            if Instant::now() >= deadline {
+                return Err(io::Error::new(
+                    io::ErrorKind::TimedOut,
+                    "Model worker did not respond",
+                ));
+            }
+            thread::sleep(Duration::from_millis(15));
+        }
+    }
+}
+
+fn available<T: serde::de::DeserializeOwned>(pipe: &mut File) -> io::Result<Option<T>> {
+    let mut header = [0u8; 4];
+    let mut read = 0;
+    let mut waiting = 0;
+    // SAFETY: the pipe handle is live, header can hold four bytes, and counts are writable.
+    checked(unsafe {
+        PeekNamedPipe(
+            pipe.as_raw_handle(),
+            header.as_mut_ptr().cast(),
+            4,
+            &mut read,
+            &mut waiting,
+            std::ptr::null_mut(),
+        )
+    })?;
+    if read < 4 {
+        return Ok(None);
+    }
+    let size = u32::from_le_bytes(header) as usize;
+    if size == 0 || size > protocol::MAX_FRAME {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "IPC frame size outside allowed range",
+        ));
+    }
+    if (waiting as usize) < size + 4 {
+        return Ok(None);
+    }
+    protocol::read_message(pipe).map(Some)
+}
+
+#[cfg(feature = "worker")]
+fn reply(pipe: &mut File, id: u64, result: Reply) -> io::Result<()> {
+    protocol::write_message(
+        pipe,
+        &Response {
+            version: VERSION,
+            id,
+            result,
+        },
+    )
+}
+
+#[cfg(feature = "worker")]
+fn serve_session(pipe: &mut File) -> io::Result<()> {
+    protocol::serve(pipe)?;
+    let mut next_id: u64 = 2;
+    let mut model = None;
+    let mut last_generation = None;
+    loop {
+        let request: Request = protocol::read_message(pipe)?;
+        if matches!(request.command, protocol::Command::Cancel)
+            && last_generation == Some(request.id)
+        {
+            protocol::validate_identity(request.version, request.id, request.id)?;
+            continue;
+        }
+        protocol::validate_identity(request.version, request.id, next_id)?;
+        next_id = next_id
+            .checked_add(1)
+            .ok_or_else(|| io::Error::other("IPC request IDs exhausted"))?;
+        let id = request.id;
+        match request.command {
+            protocol::Command::Load(load) if id == 2 => {
+                let start = Instant::now();
+                match load_model(load) {
+                    Ok(loaded) => {
+                        model = Some(loaded);
+                        reply(
+                            pipe,
+                            id,
+                            Reply::Loaded {
+                                load_ms: start.elapsed().as_millis() as u64,
+                            },
+                        )?;
+                    }
+                    Err(err) => reply(pipe, id, Reply::Error(format!("{err:#}")))?,
+                }
+            }
+            protocol::Command::Generate(request) => {
+                let Some((active, gpu_budget)) = &mut model else {
+                    reply(
+                        pipe,
+                        id,
+                        Reply::Error("Load the model before generating".into()),
+                    )?;
+                    continue;
+                };
+                last_generation = Some(id);
+                let mut gpu_failure = false;
+                let mut check_at = Instant::now();
+                let stats = active.generate(request, |progress| {
+                    if let Some(budget) = gpu_budget.as_ref()
+                        && Instant::now() >= check_at
+                    {
+                        check_at = Instant::now() + Duration::from_millis(250);
+                        if let Err(error) = budget.check() {
+                            gpu_failure = true;
+                            return Err(error);
+                        }
+                    }
+                    if let Some(cancel) = available::<Request>(pipe)? {
+                        protocol::validate_identity(cancel.version, cancel.id, id)?;
+                        anyhow::ensure!(
+                            matches!(cancel.command, protocol::Command::Cancel),
+                            "Unexpected command during generation"
+                        );
+                        return Ok(false);
+                    }
+                    if let Progress::Text(text) = progress {
+                        reply(pipe, id, Reply::Text(text))?;
+                    }
+                    Ok(true)
+                });
+                match stats {
+                    Ok(stats) => reply(pipe, id, Reply::Done(stats))?,
+                    Err(error) if gpu_failure => {
+                        model = None;
+                        reply(pipe, id, Reply::Stopped(format!("{error:#}")))?;
+                    }
+                    Err(error) => reply(pipe, id, Reply::Error(format!("{error:#}")))?,
+                }
+            }
+            _ => {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "Unexpected inference command",
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(feature = "worker")]
+fn load_model(load: Load) -> anyhow::Result<(Model, Option<crate::gpu::MemoryGuard>)> {
+    let available_threads = thread::available_parallelism()?.get();
+    anyhow::ensure!(
+        load.threads >= 1 && load.threads as usize <= available_threads,
+        "Worker thread budget exceeds available logical processors"
+    );
+    rayon::ThreadPoolBuilder::new()
+        .num_threads(load.threads as usize)
+        .build_global()?;
+    let (device, gpu_budget) = match load.device {
+        Placement::Cpu => (candle_core::Device::Cpu, None),
+        Placement::Cuda {
+            adapter_id,
+            memory_bytes,
+        } => {
+            anyhow::ensure!(
+                crate::gpu::CUDA_BUILT,
+                "CUDA inference is unavailable in this build"
+            );
+            let guard = crate::gpu::MemoryGuard::new(
+                &adapter_id,
+                memory_bytes,
+                crate::catalog::estimated_memory(load.context)?,
+            )?;
+            (crate::gpu::open_cuda(&adapter_id)?, Some(guard))
+        }
+    };
+    let model = Model::load(&load.path, device, load.context)?;
+    if let Some(guard) = &gpu_budget {
+        guard.check()?;
+    }
+    Ok((model, gpu_budget))
 }

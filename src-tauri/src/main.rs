@@ -1,7 +1,11 @@
-#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
 mod diagnostics;
+#[cfg(windows)]
+mod inference;
+#[cfg(windows)]
+mod model_files;
 #[cfg(windows)]
 mod resources;
 
@@ -30,8 +34,19 @@ fn main() {
             probe_worker,
             diagnostics::hardware_report,
             diagnostics::telemetry_history,
+            diagnostics::export_diagnostics,
             resources::resource_permissions,
             resources::apply_resource_permissions,
+            inference::model_library,
+            inference::runtime_status,
+            inference::runtime_preferences,
+            inference::load_local_model,
+            inference::unload_local_model,
+            inference::stop_generation,
+            inference::generate_chat,
+            inference::benchmark_model,
+            model_files::download_catalog_model,
+            model_files::remove_catalog_model,
         ]);
     #[cfg(not(windows))]
     let builder = builder.invoke_handler(tauri::generate_handler![probe_worker]);
