@@ -7,6 +7,9 @@ resolver = "2"
 version = "0.2.1"
 edition = "2024"
 
+[profile.dev.package."sha2:0.10.9"]
+opt-level = 3
+
 [profile.inference]
 inherits = "dev"
 opt-level = 3
