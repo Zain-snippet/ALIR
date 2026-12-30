@@ -6,6 +6,17 @@ Model Library can register an existing single-file GGUF through a native Windows
 
 The supported import paths are text-only Qwen2 and dense Qwen3 GGUF with a compatible embedded tokenizer and Candle-supported tensor types. Imported models inherit the RAM cap, device permissions, per-model context limit, and the one-loaded-model policy. CUDA layer splitting still uses the built-in 0.6B model. Safetensors, model shards, and additional GGUF architectures need their own loaders or compatibility work.
 
+| Check | Result |
+| --- | --- |
+| Frontend | Production build and all five frontend tests passed. Svelte reported zero errors and zero warnings. |
+| Imported-model inference | ALIR read the supplied Qwen3 0.6B GGUF as a new model, calculated its memory requirement and fingerprint, loaded it in the Windows worker under a 2,560 MiB cap, and generated `2 + 2 = 4.` through the named pipe. |
+| Worker regression | The existing catalog model passed streaming, context overflow and compaction, cancellation and reuse. The real GGUF continued to produce the same result through two CPU stages as through the single backend. The named-pipe and worker failure checks passed. |
+| Desktop and portability | All seven desktop tests passed, including import persistence, deduplication, removal without deleting weights, and OCR. The native picker imported the supplied GGUF in the portable app, and Model Library loaded it on CPU. The rebuilt `E:\ALIR\ALIR-App-0.2.1\ALIR-0.2.1.exe` launched successfully with its worker and WebView2 loader. The existing MinGW multiple-manifest linker warning remains. |
+| Import speed | The portable build optimizes its SHA-256 dependency. The final desktop suite, which imports and fingerprints the 378 MiB model twice, completed in 12.87 seconds on this PC. |
+| Hosted Windows | The import and model selection workflow passed frontend checks, runtime tests, the CUDA routing typecheck, and the MSVC desktop and worker builds. [Windows workflow](https://github.com/Zain-snippet/ALIR/actions/runs/52747468923) |
+
+The supplied file is a Qwen3 asset. No local Qwen2 weights were available for a real-model inference test. Physical CUDA execution and a fresh Windows installation remain outside the hardware tested here.
+
 ## ALIR 0.2.0
 
 The 0.2.0 portable build stages separately from 0.1.0 and uses its own Windows app-data directory. Each chat is stored in a separate `chats/<id>.jsonl` file with a versioned header and a transcript. Startup reads headers. Opening a chat reads its transcript. Changes use the same atomic file replacement as the existing preferences. Attachments are stored as text within the corresponding transcript and are never sent to a cloud service.
