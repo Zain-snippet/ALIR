@@ -6,7 +6,7 @@ use alir_runtime::{
     catalog::{self, ModelEntry},
     chat::{Generate, GenerationStats, Message, Role},
     hardware::{HardwareCapabilityReport, TelemetrySample},
-    protocol::{Load, Placement},
+    protocol::{GpuBudget, GpuStage, Load, Placement},
     resources::ResourcePermissions,
     transport::{Session, SessionError},
 };
@@ -71,6 +71,8 @@ pub struct RuntimeView {
     profile: Profile,
     effective_profile: Profile,
     device: Option<Placement>,
+    model_name: Option<String>,
+    gpu_stages: Vec<GpuStage>,
     context: Option<usize>,
     memory_limit_mib: Option<u64>,
     load_ms: Option<u64>,
@@ -229,6 +231,8 @@ fn clear_model(state: &mut RuntimeView, worker: WorkerStatus) {
     state.worker = worker;
     state.context = None;
     state.device = None;
+    state.model_name = None;
+    state.gpu_stages.clear();
     state.memory_limit_mib = None;
     state.load_ms = None;
 }
@@ -243,38 +247,60 @@ pub struct ModelView {
     default_context: usize,
     estimated_ram_mib: u64,
     cuda_built: bool,
+    choices: Vec<ModelChoice>,
+}
+
+#[derive(Serialize)]
+struct ModelChoice {
+    id: String,
+    name: String,
 }
 
 #[tauri::command]
-pub fn model_library(inference: State<'_, Inference>) -> Result<ModelView, String> {
-    let managed = crate::model_files::managed_path(&inference.0);
+pub fn model_library(
+    inference: State<'_, Inference>,
+    model_id: Option<String>,
+) -> Result<ModelView, String> {
+    let entry =
+        catalog::model(model_id.as_deref().unwrap_or(catalog::DEFAULT_MODEL)).map_err(string)?;
+    let managed = crate::model_files::managed_path(&inference.0, entry);
     let managed_model = managed.is_file();
     let path = std::env::var_os("ALIR_MODEL_FILE")
         .map(PathBuf::from)
-        .filter(|path| path.is_file())
+        .filter(|path| entry.id == catalog::DEFAULT_MODEL && path.is_file())
         .or_else(|| managed_model.then_some(managed))
         .or_else(|| {
-            let filename = &catalog::catalog().model.file_name;
+            let filename = &entry.file_name;
+            let folder = Path::new(filename).file_stem()?;
             let cwd = std::env::current_dir().ok()?;
             let executable = std::env::current_exe().ok()?;
             let installed = executable.parent()?.join("../Models");
             [installed, cwd.join("Models"), cwd.join("../Models")]
                 .into_iter()
-                .map(|dir| dir.join("Qwen3-0.6B-Q4_K_M").join(filename))
+                .map(|dir| dir.join(folder).join(filename))
                 .find(|path| path.is_file())
         });
     Ok(ModelView {
-        entry: &catalog::catalog().model,
+        entry,
         catalog_version: catalog::catalog().version,
         local_path: path
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
         managed_model,
         default_context: catalog::DEFAULT_CONTEXT,
-        estimated_ram_mib: catalog::estimated_memory(catalog::DEFAULT_CONTEXT)
+        estimated_ram_mib: entry
+            .estimated_ram(catalog::DEFAULT_CONTEXT)
             .map_err(string)?
             .div_ceil(MIB),
         cuda_built: cfg!(feature = "cuda"),
+        choices: catalog::catalog()
+            .models
+            .iter()
+            .map(|model| ModelChoice {
+                id: model.id.clone(),
+                name: format!("{} {}", model.name, model.quantization),
+            })
+            .collect(),
     })
 }
 
@@ -314,10 +340,12 @@ pub async fn load_local_model(
     resources: State<'_, ResourceState>,
     diagnostics: State<'_, Diagnostics>,
     path: PathBuf,
+    model_id: String,
     context: usize,
-    adapter_id: Option<String>,
+    adapter_ids: Vec<String>,
 ) -> Result<(), String> {
-    let report = hardware_report(diagnostics).await?;
+    let mut report = hardware_report(diagnostics).await?;
+    let entry = catalog::model(&model_id).map_err(string)?;
     let runtime = inference.inner().clone();
     let permissions = resources.shared_permissions();
     tauri::async_runtime::spawn_blocking(move || {
@@ -332,7 +360,24 @@ pub async fn load_local_model(
             .lock()
             .map_err(|_| "Runtime status unavailable")?
             .profile;
-        let plan = plan_load(&settings, &report, profile, path, context, adapter_id)?;
+        if !std::fs::metadata(&path)
+            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.model_bytes)
+        {
+            return Err("Choose a matching local GGUF file for this model.".into());
+        }
+        if session.is_some() {
+            runtime.clear_for_policy_change(&mut session)?;
+            report.telemetry = alir_runtime::hardware::Telemetry::default().sample();
+        }
+        let plan = plan_load(
+            &settings,
+            &report,
+            profile,
+            entry,
+            path,
+            context,
+            adapter_ids,
+        )?;
         {
             let mut view = runtime
                 .0
@@ -365,18 +410,20 @@ pub async fn load_local_model(
             .lock()
             .map_err(|_| "Runtime status unavailable")?;
         match result {
-            Ok((loaded, load_ms))
+            Ok((loaded, info))
                 if view.safety != Safety::Stopped
                     && !runtime.0.protective_stop.load(Ordering::Acquire) =>
             {
                 *session = Some(loaded);
                 view.worker = WorkerStatus::Ready;
                 view.device = Some(device);
+                view.model_name = Some(entry.name.clone());
                 view.context = Some(context);
                 view.memory_limit_mib = Some(plan.1 / MIB);
                 // This build has no validated CPU temperature provider.
                 view.effective_profile = Profile::Eco;
-                view.load_ms = Some(load_ms);
+                view.load_ms = Some(info.load_ms);
+                view.gpu_stages = info.stages;
                 Ok(())
             }
             Ok(_) => {
@@ -397,11 +444,12 @@ fn plan_load(
     resources: &ResourcePermissions,
     report: &HardwareCapabilityReport,
     profile: Profile,
+    entry: &ModelEntry,
     path: PathBuf,
     context: usize,
-    adapter_id: Option<String>,
+    adapter_ids: Vec<String>,
 ) -> Result<(Load, u64), String> {
-    let needed = catalog::estimated_memory(context).map_err(string)?;
+    let needed = entry.estimated_ram(context).map_err(string)?;
     let available = report
         .telemetry
         .memory
@@ -412,54 +460,52 @@ fn plan_load(
     let threads = report
         .logical_processors
         .ok_or("Processor count unavailable")?;
-    let (device, threads, budget) = match adapter_id {
-        None => {
-            let limits = resources.cpu_limits(threads, available).map_err(string)?;
-            let threads = match profile {
-                Profile::Eco => 1,
-                Profile::Balanced | Profile::Performance => limits.threads.min(2),
-            };
-            (Placement::Cpu, threads, limits.memory_bytes)
+    let (device, threads, budget) = if adapter_ids.is_empty() {
+        let limits = resources.cpu_limits(threads, available).map_err(string)?;
+        let threads = match profile {
+            Profile::Eco => 1,
+            Profile::Balanced | Profile::Performance => limits.threads.min(2),
+        };
+        (Placement::Cpu, threads, limits.memory_bytes)
+    } else {
+        if !cfg!(feature = "cuda") {
+            return Err("This build has no CUDA inference backend.".into());
         }
-        Some(id) => {
-            let permission = resources.gpu_permission(&id).map_err(string)?;
-            if permission.compute_percent.is_some() {
-                return Err("CUDA compute-percentage enforcement is unavailable. Clear the compute target to use this adapter.".into());
-            }
-            let adapter = report
-                .adapters
-                .as_ref()
-                .and_then(|adapters| adapters.iter().find(|gpu| gpu.id == id))
-                .ok_or("The selected adapter is absent. Rescan hardware.")?;
-            if !cfg!(feature = "cuda") || adapter.vendor_id != 0x10de || adapter.software {
-                return Err(
-                    "This adapter has no supported inference backend in the current build".into(),
-                );
-            }
-            let gpu_budget = (u64::from(permission.budget_mib) * MIB).min(adapter.dedicated_bytes);
-            let gpu_needed = catalog::estimated_gpu_memory(context).map_err(string)?;
-            if gpu_needed > gpu_budget {
+        if adapter_ids.len() > alir_runtime::gpu_plan::MAX_ADAPTERS {
+            return Err("Too many adapters selected.".into());
+        }
+        if !resources.ram.allowed {
+            return Err(
+                "GPU inference also requires explicit RAM permission for the worker.".into(),
+            );
+        }
+        let adapters = adapter_ids
+            .into_iter()
+            .map(|id| authorized_gpu(resources, report, id))
+            .collect::<Result<Vec<_>, _>>()?;
+        let device = if adapters.len() == 1 {
+            let adapter = &adapters[0];
+            let required = entry.estimated_gpu(context).map_err(string)?;
+            if required > adapter.memory_bytes {
                 return Err(format!(
-                    "The model needs an estimated {} MiB of dedicated GPU memory for this context",
-                    gpu_needed.div_ceil(MIB)
+                    "The model needs an estimated {} MiB of dedicated GPU memory",
+                    required.div_ceil(MIB)
                 ));
             }
-            if !resources.ram.allowed {
-                return Err(
-                    "GPU inference also requires explicit RAM permission for the worker".into(),
-                );
+            Placement::Cuda {
+                adapter_id: adapter.adapter_id.clone(),
+                memory_bytes: adapter.memory_bytes,
             }
-            let budget = (u64::from(resources.ram.budget_mib) * MIB)
-                .min(available.saturating_sub(u64::from(resources.ram.reserve_mib.max(128)) * MIB));
-            (
-                Placement::Cuda {
-                    adapter_id: id,
-                    memory_bytes: gpu_budget,
-                },
-                1,
-                budget,
-            )
-        }
+        } else {
+            if !entry.split_supported {
+                return Err("This model does not support GPU splitting in ALIR.".into());
+            }
+            alir_runtime::gpu_plan::plan(context, &adapters).map_err(string)?;
+            Placement::CudaSplit { adapters }
+        };
+        let budget = (u64::from(resources.ram.budget_mib) * MIB)
+            .min(available.saturating_sub(u64::from(resources.ram.reserve_mib.max(128)) * MIB));
+        (device, 1, budget)
     };
     if budget < needed {
         return Err(format!(
@@ -473,6 +519,7 @@ fn plan_load(
     }
     Ok((
         Load {
+            model_id: entry.id.clone(),
             path,
             context,
             threads,
@@ -480,6 +527,32 @@ fn plan_load(
         },
         budget,
     ))
+}
+
+fn authorized_gpu(
+    resources: &ResourcePermissions,
+    report: &HardwareCapabilityReport,
+    adapter_id: String,
+) -> Result<GpuBudget, String> {
+    let permission = resources.gpu_permission(&adapter_id).map_err(string)?;
+    if permission.compute_percent.is_some() {
+        return Err("CUDA compute-percentage enforcement is unavailable. Clear the compute target to use this adapter.".into());
+    }
+    let adapter = report
+        .adapters
+        .as_ref()
+        .and_then(|adapters| adapters.iter().find(|adapter| adapter.id == adapter_id))
+        .ok_or("A selected adapter is absent. Rescan hardware.")?;
+    if adapter.vendor_id != 0x10de || adapter.software {
+        return Err(format!(
+            "{} has no supported CUDA inference backend.",
+            adapter.name
+        ));
+    }
+    Ok(GpuBudget {
+        adapter_id,
+        memory_bytes: (u64::from(permission.budget_mib) * MIB).min(adapter.dedicated_bytes),
+    })
 }
 
 #[tauri::command]
@@ -525,6 +598,7 @@ pub async fn benchmark_model(inference: State<'_, Inference>) -> Result<Generati
         }],
         max_tokens: 32,
         greedy: true,
+        compact: false,
     };
     tauri::async_runtime::spawn_blocking(move || run_once(&runtime, request, true, |_| true))
         .await

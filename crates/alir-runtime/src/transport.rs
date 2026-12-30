@@ -1,11 +1,11 @@
 use crate::{
     chat::{Generate, GenerationStats},
-    protocol::{self, Load, Reply, Request, Response, VERSION},
+    protocol::{self, Load, Loaded, Reply, Request, Response, VERSION},
 };
 #[cfg(feature = "worker")]
 use crate::{
     engine::{Model, Progress},
-    protocol::Placement,
+    protocol::{GpuBudget, GpuStage, Placement},
 };
 use std::{
     ffi::c_void,
@@ -393,7 +393,7 @@ impl Session {
         executable: &Path,
         request: Load,
         memory_bytes: u64,
-    ) -> Result<(Self, u64), SessionError> {
+    ) -> Result<(Self, Loaded), SessionError> {
         let (pipe, worker) = open_worker(executable, Some(request.threads))?;
         let job = attach_memory_job(&worker, memory_bytes)?;
         let mut session = Self {
@@ -411,7 +411,7 @@ impl Session {
         }
         let id = session.send(protocol::Command::Load(request))?;
         match session.wait_reply(id, Duration::from_secs(120))? {
-            Reply::Loaded { load_ms } => Ok((session, load_ms)),
+            Reply::Loaded(info) => Ok((session, info)),
             Reply::Error(error) => Err(SessionError::Request(error)),
             _ => Err(io::Error::other("Expected a model load reply").into()),
         }
@@ -599,14 +599,15 @@ fn serve_session(pipe: &mut File) -> io::Result<()> {
             protocol::Command::Load(load) if id == 2 => {
                 let start = Instant::now();
                 match load_model(load) {
-                    Ok(loaded) => {
+                    Ok((loaded, stages)) => {
                         model = Some(loaded);
                         reply(
                             pipe,
                             id,
-                            Reply::Loaded {
+                            Reply::Loaded(Loaded {
                                 load_ms: start.elapsed().as_millis() as u64,
-                            },
+                                stages,
+                            }),
                         )?;
                     }
                     Err(err) => reply(pipe, id, Reply::Error(format!("{err:#}")))?,
@@ -625,11 +626,12 @@ fn serve_session(pipe: &mut File) -> io::Result<()> {
                 let mut gpu_failure = false;
                 let mut check_at = Instant::now();
                 let stats = active.generate(request, |progress| {
-                    if let Some(budget) = gpu_budget.as_ref()
-                        && Instant::now() >= check_at
-                    {
+                    if !gpu_budget.is_empty() && Instant::now() >= check_at {
                         check_at = Instant::now() + Duration::from_millis(250);
-                        if let Err(error) = budget.check() {
+                        if let Err(error) = gpu_budget
+                            .iter()
+                            .try_for_each(crate::gpu::MemoryGuard::check)
+                        {
                             gpu_failure = true;
                             return Err(error);
                         }
@@ -667,7 +669,11 @@ fn serve_session(pipe: &mut File) -> io::Result<()> {
 }
 
 #[cfg(feature = "worker")]
-fn load_model(load: Load) -> anyhow::Result<(Model, Option<crate::gpu::MemoryGuard>)> {
+fn load_model(
+    load: Load,
+) -> anyhow::Result<((Model, Vec<crate::gpu::MemoryGuard>), Vec<GpuStage>)> {
+    use anyhow::Context;
+    let entry = crate::catalog::model(&load.model_id)?;
     let available_threads = thread::available_parallelism()?.get();
     anyhow::ensure!(
         load.threads >= 1 && load.threads as usize <= available_threads,
@@ -676,8 +682,12 @@ fn load_model(load: Load) -> anyhow::Result<(Model, Option<crate::gpu::MemoryGua
     rayon::ThreadPoolBuilder::new()
         .num_threads(load.threads as usize)
         .build_global()?;
-    let (device, gpu_budget) = match load.device {
-        Placement::Cpu => (candle_core::Device::Cpu, None),
+    let (model, guards, stages) = match load.device {
+        Placement::Cpu => (
+            Model::load(&load.path, entry, candle_core::Device::Cpu, load.context)?,
+            vec![],
+            vec![],
+        ),
         Placement::Cuda {
             adapter_id,
             memory_bytes,
@@ -689,14 +699,74 @@ fn load_model(load: Load) -> anyhow::Result<(Model, Option<crate::gpu::MemoryGua
             let guard = crate::gpu::MemoryGuard::new(
                 &adapter_id,
                 memory_bytes,
-                crate::catalog::estimated_gpu_memory(load.context)?,
+                entry.estimated_gpu(load.context)?,
             )?;
-            (crate::gpu::open_cuda(&adapter_id)?, Some(guard))
+            let device = crate::gpu::open_cuda(&adapter_id)?;
+            (
+                Model::load(&load.path, entry, device, load.context)?,
+                vec![guard],
+                vec![GpuStage {
+                    adapter_id,
+                    first_layer: 0,
+                    layer_count: entry.layers,
+                    estimated_mib: entry.estimated_gpu(load.context)?.div_ceil(1024 * 1024),
+                }],
+            )
+        }
+        Placement::CudaSplit { adapters } => {
+            anyhow::ensure!(
+                crate::gpu::CUDA_BUILT,
+                "CUDA inference is unavailable in this build"
+            );
+            anyhow::ensure!(
+                entry.split_supported,
+                "Splitting is unavailable for this catalog model"
+            );
+            crate::gpu_plan::validate(&adapters)?;
+            let guards = adapters
+                .iter()
+                .map(|adapter| {
+                    crate::gpu::MemoryGuard::open(&adapter.adapter_id, adapter.memory_bytes)
+                        .with_context(|| format!("GPU {}", adapter.adapter_id))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let available = adapters
+                .iter()
+                .zip(&guards)
+                .map(|(adapter, guard)| {
+                    Ok(GpuBudget {
+                        adapter_id: adapter.adapter_id.clone(),
+                        memory_bytes: guard.available()?,
+                    })
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let plan = crate::gpu_plan::plan(load.context, &available)?;
+            let devices = plan
+                .iter()
+                .zip(&adapters)
+                .map(|(stage, adapter)| {
+                    Ok((
+                        crate::gpu::open_cuda(&adapter.adapter_id)?,
+                        stage.layers.len(),
+                    ))
+                })
+                .collect::<anyhow::Result<Vec<_>>>()?;
+            let model = Model::load_layered(&load.path, entry, &devices, load.context)?;
+            let stages = plan
+                .iter()
+                .zip(adapters)
+                .map(|(stage, adapter)| GpuStage {
+                    adapter_id: adapter.adapter_id,
+                    first_layer: stage.layers.start,
+                    layer_count: stage.layers.len(),
+                    estimated_mib: stage.bytes.div_ceil(1024 * 1024),
+                })
+                .collect();
+            (model, guards, stages)
         }
     };
-    let model = Model::load(&load.path, device, load.context)?;
-    if let Some(guard) = &gpu_budget {
+    for guard in &guards {
         guard.check()?;
     }
-    Ok((model, gpu_budget))
+    Ok(((model, guards), stages))
 }

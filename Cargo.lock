@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "alir-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "alir-runtime",
  "getrandom 0.3.4",
@@ -47,14 +47,16 @@ dependencies = [
  "serde_json",
  "tauri",
  "tauri-build",
+ "windows",
 ]
 
 [[package]]
 name = "alir-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "anyhow",
  "candle-core",
+ "candle-nn",
  "candle-transformers",
  "getrandom 0.3.4",
  "libloading 0.8.9",
@@ -63,6 +65,7 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tokenizers",
+ "tracing",
  "windows",
  "windows-sys 0.61.2",
  "windows-version",

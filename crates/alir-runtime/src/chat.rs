@@ -30,6 +30,8 @@ pub struct Generate {
     pub messages: Vec<Message>,
     pub max_tokens: usize,
     pub greedy: bool,
+    #[serde(default)]
+    pub compact: bool,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
@@ -45,6 +47,7 @@ pub enum Finish {
 pub struct GenerationStats {
     pub finish: Finish,
     pub prompt_tokens: usize,
+    pub omitted_turns: usize,
     pub generated_tokens: usize,
     pub time_to_first_token_ms: Option<u64>,
     pub elapsed_ms: u64,

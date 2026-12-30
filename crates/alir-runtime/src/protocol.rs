@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-pub const VERSION: u16 = 2;
+pub const VERSION: u16 = 3;
 pub const MAX_FRAME: usize = 64 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -26,6 +26,7 @@ pub enum Command {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Load {
+    pub model_id: String,
     pub path: PathBuf,
     pub context: usize,
     pub threads: u32,
@@ -40,6 +41,32 @@ pub enum Placement {
         adapter_id: String,
         memory_bytes: u64,
     },
+    CudaSplit {
+        adapters: Vec<GpuBudget>,
+    },
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GpuBudget {
+    pub adapter_id: String,
+    pub memory_bytes: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct GpuStage {
+    pub adapter_id: String,
+    pub first_layer: usize,
+    pub layer_count: usize,
+    pub estimated_mib: u64,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Loaded {
+    pub load_ms: u64,
+    pub stages: Vec<GpuStage>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -54,7 +81,7 @@ pub struct Response {
 #[serde(rename_all = "snake_case")]
 pub enum Reply {
     Ready,
-    Loaded { load_ms: u64 },
+    Loaded(Loaded),
     Text(String),
     Done(GenerationStats),
     Error(String),

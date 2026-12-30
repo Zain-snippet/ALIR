@@ -4,8 +4,11 @@ pub mod chat;
 pub mod engine;
 #[cfg(feature = "worker")]
 pub mod gpu;
+pub mod gpu_plan;
 #[cfg(windows)]
 pub mod hardware;
+#[cfg(feature = "worker")]
+mod layered_qwen3;
 pub mod protocol;
 pub mod resources;
 #[cfg(windows)]

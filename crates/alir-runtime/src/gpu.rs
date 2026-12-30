@@ -91,7 +91,16 @@ pub(crate) struct MemoryGuard {
 #[cfg(windows)]
 impl MemoryGuard {
     pub fn new(adapter_id: &str, budget: u64, required: u64) -> Result<Self> {
-        use anyhow::{Context, ensure};
+        let guard = Self::open(adapter_id, budget)?;
+        anyhow::ensure!(
+            required <= guard.available()?,
+            "Current local video-memory headroom does not fit the selected model and adapter budget"
+        );
+        Ok(guard)
+    }
+
+    pub fn open(adapter_id: &str, budget: u64) -> Result<Self> {
+        use anyhow::Context;
         use windows::Win32::{
             Foundation::LUID,
             Graphics::Dxgi::{CreateDXGIFactory1, IDXGIAdapter3, IDXGIFactory4},
@@ -106,13 +115,15 @@ impl MemoryGuard {
                 LowPart: bits as u32,
             })
         }?;
-        let guard = Self { adapter, budget };
-        let info = guard.query()?;
-        ensure!(
-            required <= budget.min(info.Budget.saturating_sub(info.CurrentUsage)),
-            "Current local video-memory headroom does not fit the selected model and adapter budget"
-        );
-        Ok(guard)
+        Ok(Self { adapter, budget })
+    }
+
+    pub fn available(&self) -> Result<u64> {
+        let info = self.query()?;
+        Ok(self
+            .budget
+            .min(info.Budget)
+            .saturating_sub(info.CurrentUsage))
     }
 
     pub fn check(&self) -> Result<()> {

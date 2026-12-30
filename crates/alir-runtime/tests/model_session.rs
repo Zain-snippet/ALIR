@@ -1,7 +1,7 @@
 #![cfg(windows)]
 
 use alir_runtime::{
-    catalog::{DEFAULT_CONTEXT, estimated_memory},
+    catalog::{DEFAULT_CONTEXT, DEFAULT_MODEL, estimated_memory},
     chat::{Finish, Generate, Message, Role},
     protocol::{Load, Placement},
     transport::{Session, SessionError},
@@ -22,9 +22,10 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
         .and_then(|text| text.parse::<u64>().ok())
         .unwrap_or(2560);
     assert!(memory_limit * 1024 * 1024 >= estimated_memory(DEFAULT_CONTEXT).unwrap());
-    let (mut session, load_ms) = Session::load(
+    let (mut session, loaded) = Session::load(
         Path::new(env!("CARGO_BIN_EXE_alir-worker")),
         Load {
+            model_id: DEFAULT_MODEL.into(),
             path,
             context: DEFAULT_CONTEXT,
             threads: logical.min(2) as u32,
@@ -33,6 +34,8 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
         memory_limit * 1024 * 1024,
     )
     .unwrap();
+    let load_ms = loaded.load_ms;
+    assert!(loaded.stages.is_empty());
     let synth = |question: &str, max_tokens| Generate {
         messages: vec![Message {
             role: Role::User,
@@ -40,6 +43,7 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
         }],
         max_tokens,
         greedy: true,
+        compact: false,
     };
     let cancel = AtomicBool::new(false);
     let mut output = String::new();
@@ -66,6 +70,32 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
     assert!(
         matches!(overflow, SessionError::Request(message) if message.contains("Context limit"))
     );
+
+    let longer_output = session
+        .generate(
+            synth("What is 2 + 2? Answer briefly.", 540),
+            &cancel,
+            |_| true,
+        )
+        .unwrap();
+    assert!(longer_output.generated_tokens > 0);
+    let mut compacted = synth("What is 2 + 2?", 96);
+    compacted.compact = true;
+    compacted.messages.splice(
+        0..0,
+        [
+            Message {
+                role: Role::User,
+                content: " previous".repeat(1200),
+            },
+            Message {
+                role: Role::Assistant,
+                content: "Acknowledged.".into(),
+            },
+        ],
+    );
+    let stats = session.generate(compacted, &cancel, |_| true).unwrap();
+    assert_eq!(stats.omitted_turns, 1);
 
     let stats = session
         .generate(
@@ -109,4 +139,110 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
         stats.tokens_per_second,
         stats.peak_worker_commit_mib
     );
+}
+
+#[test]
+#[ignore = "requires the local Qwen3 GGUF to compare full and split forward passes"]
+fn two_layer_stages_match_single_backend_on_cpu() {
+    use alir_runtime::{
+        catalog::model,
+        engine::{Model, Progress},
+    };
+    use candle_core::Device;
+    let path = std::path::PathBuf::from(std::env::var_os("ALIR_TEST_MODEL").unwrap());
+    let entry = model(DEFAULT_MODEL).unwrap();
+    let run = |mut model: Model| {
+        let mut output = String::new();
+        let stats = model
+            .generate(
+                Generate {
+                    messages: vec![Message {
+                        role: Role::User,
+                        content: "What is 2 + 2? Answer briefly.".into(),
+                    }],
+                    max_tokens: 24,
+                    greedy: true,
+                    compact: false,
+                },
+                |event| {
+                    if let Progress::Text(text) = event {
+                        output.push_str(&text);
+                    }
+                    Ok(true)
+                },
+            )
+            .unwrap();
+        (output, stats.generated_tokens)
+    };
+    let single = run(Model::load(&path, entry, Device::Cpu, DEFAULT_CONTEXT).unwrap());
+    let split = run(Model::load_layered(
+        &path,
+        entry,
+        &[(Device::Cpu, 14), (Device::Cpu, 14)],
+        DEFAULT_CONTEXT,
+    )
+    .unwrap());
+    assert!(split.0.contains('4'));
+    assert_eq!(split, single);
+}
+
+#[cfg(feature = "cuda")]
+#[test]
+#[ignore = "requires a CUDA-enabled build, two physical NVIDIA adapters, and a local model"]
+fn two_nvidia_adapters_run_the_same_model() {
+    use alir_runtime::protocol::GpuBudget;
+    let path = std::path::PathBuf::from(std::env::var_os("ALIR_TEST_MODEL").unwrap());
+    let adapters = std::env::var("ALIR_TEST_CUDA_IDS")
+        .unwrap()
+        .split(',')
+        .map(|id| GpuBudget {
+            adapter_id: id.trim().to_string(),
+            memory_bytes: 2048 * 1024 * 1024,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(adapters.len(), 2);
+    let (mut session, info) = Session::load(
+        Path::new(env!("CARGO_BIN_EXE_alir-worker")),
+        Load {
+            model_id: DEFAULT_MODEL.into(),
+            path,
+            context: DEFAULT_CONTEXT,
+            threads: 1,
+            device: Placement::CudaSplit {
+                adapters: adapters.clone(),
+            },
+        },
+        2560 * 1024 * 1024,
+    )
+    .unwrap();
+    assert_eq!(info.stages.len(), 2);
+    assert_eq!(info.stages[0].adapter_id, adapters[0].adapter_id);
+    assert_eq!(info.stages[1].adapter_id, adapters[1].adapter_id);
+    assert_eq!(
+        info.stages
+            .iter()
+            .map(|stage| stage.layer_count)
+            .sum::<usize>(),
+        28
+    );
+    let mut reply = String::new();
+    session
+        .generate(
+            Generate {
+                messages: vec![Message {
+                    role: Role::User,
+                    content: "What is 2 + 2? Answer briefly.".into(),
+                }],
+                max_tokens: 24,
+                greedy: true,
+                compact: false,
+            },
+            &AtomicBool::new(false),
+            |text| {
+                reply.push_str(&text);
+                true
+            },
+        )
+        .unwrap();
+    assert!(reply.contains('4'), "{reply}");
 }

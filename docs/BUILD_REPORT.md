@@ -1,6 +1,24 @@
 # ALIR V1 build report
 
-## Local Qwen3 deployment
+## ALIR 0.2.0
+
+The 0.2.0 portable build stages separately from 0.1.0 and uses its own Windows app-data directory. Each chat is stored in a separate `chats/<id>.jsonl` file with a versioned header and a transcript. Startup reads headers. Opening a chat reads its transcript. Changes use the same atomic file replacement as the existing preferences. Attachments are stored as text within the corresponding transcript and are never sent to a cloud service.
+
+### Context, attachments, and models
+
+The loaded context can be set from 256 to 4,096 tokens. The 768-token default remains the fit-tested starting point for this PC. The previous 512-token output ceiling was removed. The requested reply, latest prompt and attachments, and included history share the loaded context. ALIR limits the serialized IPC payload, then uses the model tokenizer to keep a fitting suffix of complete turns. The transcript is preserved and the app reports omission. No extra model call is made for summarization. The newest message is rejected if it cannot fit after reserving the requested output.
+
+Text and source files use local UTF-8 or BOM-marked UTF-16 decoding. Images use the installed Windows OCR language and are represented by their extracted text. The asset bytes stay in memory while processing, and the app saves the text in the chat file. Native image reasoning, audio, video, and binary document extraction are outside this text-model build. [Windows OCR API](https://learn.microsoft.com/en-us/uwp/api/windows.media.ocr.ocrengine)
+
+The catalog now includes the existing Qwen3 0.6B Q4_K_M baseline and a digest-pinned Qwen3 1.7B Q4_K_M option. Model Library loads one verified asset at a time and preserves saved sessions when the model changes. The 1.7B option needs more headroom and has no measured performance result for this PC. [1.7B publisher file listing](https://huggingface.co/unsloth/Qwen3-1.7B-GGUF/blob/main/Qwen3-1.7B-Q4_K_M.gguf)
+
+### Multi-GPU backend
+
+The optional CUDA build implements staged execution for the cataloged 0.6B model. It assigns all 28 layers to contiguous ranges across two to eight selected, allowed NVIDIA adapters. The first adapter holds the embedding and output projection. Weights, rotary tensors, and KV caches live on the stage's device. Only activations move at stage boundaries. The worker recomputes the plan against current per-process DXGI memory headroom, opens devices by exact LUID match, and checks each budget during generation. It never automatically adds another adapter. Splitting uses sequential model stages and does not promise a speedup.
+
+This Intel-only host cannot exercise NVIDIA CUDA or cross-device transfers. The planned hardware test selects two real DXGI adapter identities through `ALIR_TEST_CUDA_IDS`, uses `ALIR_TEST_MODEL` with the supplied GGUF, and runs the ignored `two_nvidia_adapters_run_the_same_model` integration test with `--features cuda`. Verify same-model output, alternative device order, denied and insufficient-budget adapters, mid-generation budget pressure, and cancellation. The staged loader is adapted from Candle under its MIT license. [Upstream Candle source](https://github.com/huggingface/candle/blob/59f8e903ca80a32ea7f8514b39748fc979e69e82/candle-transformers/src/models/quantized_qwen3.rs)
+
+## ALIR 0.1.0 local Qwen3 deployment
 
 The current implementation recognizes the Unsloth Qwen3 0.6B Q4_K_M file supplied under the workspace's `Models` directory. Its size is 396,705,472 bytes and its SHA-256 is `ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a`. The worker verifies this digest on the file handle used to load the weights. The tokenizer is read from GGUF metadata. The model artifact is excluded from Git and installers. [Publisher file listing](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/blob/main/Qwen3-0.6B-Q4_K_M.gguf)
 

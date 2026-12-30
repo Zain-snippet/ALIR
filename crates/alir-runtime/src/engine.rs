@@ -27,17 +27,75 @@ pub enum Progress {
 }
 
 pub struct Model {
-    weights: ModelWeights,
+    weights: Weights,
     tokenizer: Tokenizer,
     device: Device,
     context: usize,
     eos: BTreeSet<u32>,
 }
 
+enum Weights {
+    Single(ModelWeights),
+    Layered(crate::layered_qwen3::ModelWeights),
+}
+
+impl Weights {
+    fn forward(&mut self, input: &Tensor, position: usize) -> candle_core::Result<Tensor> {
+        match self {
+            Self::Single(model) => model.forward(input, position),
+            Self::Layered(model) => model.forward(input, position),
+        }
+    }
+
+    fn clear_kv_cache(&mut self) {
+        match self {
+            Self::Single(model) => model.clear_kv_cache(),
+            Self::Layered(model) => model.clear_kv_cache(),
+        }
+    }
+}
+
 impl Model {
-    pub fn load(path: &Path, device: Device, context: usize) -> Result<Self> {
-        catalog::estimated_memory(context)?;
-        let mut model_file = catalog::open_verified(path)?;
+    pub fn load(
+        path: &Path,
+        entry: &catalog::ModelEntry,
+        device: Device,
+        context: usize,
+    ) -> Result<Self> {
+        Self::load_with(path, entry, device.clone(), context, |content, file| {
+            Ok(Weights::Single(ModelWeights::from_gguf(
+                content, file, &device,
+            )?))
+        })
+    }
+
+    pub fn load_layered(
+        path: &Path,
+        entry: &catalog::ModelEntry,
+        stages: &[(Device, usize)],
+        context: usize,
+    ) -> Result<Self> {
+        let primary = stages
+            .first()
+            .context("missing primary inference device")?
+            .0
+            .clone();
+        Self::load_with(path, entry, primary, context, |content, file| {
+            Ok(Weights::Layered(
+                crate::layered_qwen3::ModelWeights::from_gguf(content, file, stages)?,
+            ))
+        })
+    }
+
+    fn load_with(
+        path: &Path,
+        entry: &catalog::ModelEntry,
+        device: Device,
+        context: usize,
+        load: impl FnOnce(Content, &mut std::fs::File) -> Result<Weights>,
+    ) -> Result<Self> {
+        catalog::validate_context(context)?;
+        let mut model_file = catalog::open_verified(path, entry)?;
         let mut content = Content::read(&mut model_file).context("read GGUF")?;
         ensure!(
             content
@@ -45,7 +103,7 @@ impl Model {
                 .get("general.architecture")
                 .and_then(|value| value.to_string().ok())
                 .map(String::as_str)
-                == Some("qwen3"),
+                == Some(entry.architecture.as_str()),
             "Unsupported GGUF architecture"
         );
         let tokenizer = Tokenizer::from_gguf(&content).context("read embedded Qwen tokenizer")?;
@@ -60,8 +118,7 @@ impl Model {
         content
             .metadata
             .insert("qwen3.context_length".into(), Value::U32(context as u32));
-        let weights = ModelWeights::from_gguf(content, &mut model_file, &device)
-            .context("load Qwen3 weights")?;
+        let weights = load(content, &mut model_file).context("load Qwen3 weights")?;
         Ok(Self {
             weights,
             tokenizer,
@@ -89,15 +146,11 @@ impl Model {
     ) -> Result<GenerationStats> {
         let started = Instant::now();
         ensure!(
-            (1..=512).contains(&request.max_tokens),
-            "Output limit must be 1–512 tokens"
+            (1..self.context).contains(&request.max_tokens),
+            "Output limit must be at least one token and below the {}-token context",
+            self.context
         );
-        let prompt = chat_prompt(&request.messages)?;
-        let encoding = self
-            .tokenizer
-            .encode(prompt, false)
-            .map_err(|err| anyhow!(err.to_string()))?;
-        let tokens = encoding.get_ids();
+        let (tokens, omitted_turns) = self.encode_prompt(&request)?;
         ensure!(
             tokens.len() + request.max_tokens <= self.context,
             "Context limit: {} prompt + {} output exceeds {} tokens. Trim the history or start a new chat.",
@@ -108,6 +161,7 @@ impl Model {
         let mut outcome = GenerationStats {
             finish: Finish::Limit,
             prompt_tokens: tokens.len(),
+            omitted_turns,
             generated_tokens: 0,
             time_to_first_token_ms: None,
             elapsed_ms: 0,
@@ -171,6 +225,50 @@ impl Model {
         }
         outcome.elapsed_ms = started.elapsed().as_millis() as u64;
         Ok(outcome)
+    }
+
+    fn encode_prompt(&self, request: &Generate) -> Result<(Vec<u32>, usize)> {
+        let tokenize = |messages: &[Message]| -> Result<Vec<u32>> {
+            let prompt = chat_prompt(messages)?;
+            Ok(self
+                .tokenizer
+                .encode(prompt, false)
+                .map_err(|error| anyhow!(error.to_string()))?
+                .get_ids()
+                .to_vec())
+        };
+        if !request.compact {
+            return Ok((tokenize(&request.messages)?, 0));
+        }
+        let limit = self.context - request.max_tokens;
+        let messages = &request.messages;
+        ensure!(
+            !messages.is_empty() && messages.len() <= MAX_MESSAGES && messages.len() % 2 == 1,
+            "Invalid compact chat history"
+        );
+        let older_turns = messages.len() / 2;
+        let newest = tokenize(&messages[older_turns * 2..])?;
+        ensure!(
+            newest.len() <= limit,
+            "Context limit: the latest message and attachments need {} tokens, with {} available after reserving output. Shorten them or reduce the output limit.",
+            newest.len(),
+            limit
+        );
+        let mut best = (newest, older_turns);
+        let mut low = 0;
+        let mut high = older_turns;
+        // Test whole-turn suffixes against the real tokenizer. The newest turn always remains.
+        while low < high {
+            let middle = low + (high - low) / 2;
+            match tokenize(&messages[middle * 2..]) {
+                Ok(tokens) if tokens.len() <= limit => {
+                    best = (tokens, middle);
+                    high = middle;
+                }
+                _ => low = middle + 1,
+            }
+        }
+        Ok(best)
     }
 }
 

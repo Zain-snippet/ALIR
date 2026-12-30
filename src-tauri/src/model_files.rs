@@ -1,5 +1,5 @@
 use crate::inference::{Core, Inference};
-use alir_runtime::catalog::{catalog, open_verified};
+use alir_runtime::catalog::{ModelEntry, model, open_verified};
 use std::{
     fs::{self, OpenOptions},
     io,
@@ -12,34 +12,36 @@ use std::{
 };
 use tauri::State;
 
-pub fn managed_path(core: &Core) -> PathBuf {
-    core.data_dir
-        .join("models")
-        .join(&catalog().model.file_name)
+pub fn managed_path(core: &Core, model: &ModelEntry) -> PathBuf {
+    core.data_dir.join("models").join(&model.file_name)
 }
 
 #[tauri::command]
 pub async fn download_catalog_model(
     inference: State<'_, Inference>,
     consent: bool,
+    model_id: String,
 ) -> Result<String, String> {
     if !consent {
         return Err("Confirm the model download first".into());
     }
+    let model = model(&model_id).map_err(|error| error.to_string())?;
     let core = inference.0.clone();
-    tauri::async_runtime::spawn_blocking(move || download(&core).map_err(|error| error.to_string()))
-        .await
-        .map_err(|error| error.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        download(&core, model).map_err(|error| error.to_string())
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
-fn download(core: &Core) -> io::Result<String> {
+fn download(core: &Core, model: &ModelEntry) -> io::Result<String> {
     let _download = core
         .download
         .try_lock()
         .map_err(|_| io::Error::other("A download is already in progress"))?;
     require_online(core)?;
-    let destination = managed_path(core);
-    if destination.is_file() && open_verified(&destination).is_ok() {
+    let destination = managed_path(core, model);
+    if destination.is_file() && open_verified(&destination, model).is_ok() {
         return Ok(destination.to_string_lossy().into_owned());
     }
     let parent = destination
@@ -56,8 +58,8 @@ fn download(core: &Core) -> io::Result<String> {
         .open(&temporary)?;
     drop(file);
     let result = (|| {
-        download_to(core, &temporary)?;
-        let file = open_verified(&temporary).map_err(io::Error::other)?;
+        download_to(core, &temporary, model)?;
+        let file = open_verified(&temporary, model).map_err(io::Error::other)?;
         drop(file);
         require_online(core)?;
         fs::rename(&temporary, &destination)?;
@@ -89,11 +91,10 @@ impl Drop for Download {
     }
 }
 
-fn download_to(core: &Core, temporary: &Path) -> io::Result<()> {
+fn download_to(core: &Core, temporary: &Path, model: &ModelEntry) -> io::Result<()> {
     let windows = std::env::var_os("SystemRoot")
         .ok_or_else(|| io::Error::other("Windows system directory unavailable"))?;
     let curl = PathBuf::from(windows).join("System32/curl.exe");
-    let model = &catalog().model;
     require_online(core)?;
     let mut transfer = Download(
         Command::new(curl)
@@ -142,7 +143,11 @@ fn download_to(core: &Core, temporary: &Path) -> io::Result<()> {
 }
 
 #[tauri::command]
-pub fn remove_catalog_model(inference: State<'_, Inference>, consent: bool) -> Result<(), String> {
+pub fn remove_catalog_model(
+    inference: State<'_, Inference>,
+    consent: bool,
+    model_id: String,
+) -> Result<(), String> {
     if !consent {
         return Err("Confirm removal of the managed copy".into());
     }
@@ -155,7 +160,10 @@ pub fn remove_catalog_model(inference: State<'_, Inference>, consent: bool) -> R
     if session.is_some() {
         return Err("Unload the model before removing its managed copy".into());
     }
-    let path = managed_path(&inference.0);
+    let path = managed_path(
+        &inference.0,
+        model(&model_id).map_err(|error| error.to_string())?,
+    );
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
@@ -175,7 +183,12 @@ mod tests {
             std::env::temp_dir().join(format!("alir-offline-{:x}", u64::from_le_bytes(suffix)));
         let inference = Inference::open(&data);
         assert_eq!(
-            download(&inference.0).unwrap_err().kind(),
+            download(
+                &inference.0,
+                model(alir_runtime::catalog::DEFAULT_MODEL).unwrap()
+            )
+            .unwrap_err()
+            .kind(),
             io::ErrorKind::PermissionDenied
         );
         assert!(!data.exists());

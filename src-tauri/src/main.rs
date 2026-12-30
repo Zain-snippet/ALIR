@@ -1,7 +1,11 @@
 #![cfg_attr(windows, windows_subsystem = "windows")]
 
 #[cfg(windows)]
+mod chat_store;
+#[cfg(windows)]
 mod diagnostics;
+#[cfg(windows)]
+mod image_ocr;
 #[cfg(windows)]
 mod inference;
 #[cfg(windows)]
@@ -35,6 +39,11 @@ fn main() {
             diagnostics::hardware_report,
             diagnostics::telemetry_history,
             diagnostics::export_diagnostics,
+            chat_store::list_local_chats,
+            chat_store::open_local_chat,
+            chat_store::save_local_chat,
+            chat_store::delete_local_chat,
+            image_ocr::read_image_text,
             resources::resource_permissions,
             resources::apply_resource_permissions,
             inference::model_library,
