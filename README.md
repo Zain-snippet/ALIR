@@ -1,8 +1,8 @@
 # ALIR — Adaptive Local AI Runtime
 
-ALIR is a planned Windows desktop runtime for running AI models locally with hardware-aware resource controls.
+ALIR is a Windows desktop runtime project for running AI models locally with hardware-aware resource controls. The current development checkpoint lets the Tauri desktop shell verify a connection to the separate Windows worker.
 
-## Demo overview
+## Planned V1 panels
 
 The V1 design centers on a desktop workspace with six panels:
 
@@ -15,7 +15,7 @@ The V1 design centers on a desktop workspace with six panels:
 | Monitoring | Inspect device telemetry and adaptive controller activity. |
 | About & Diagnostics | Review hardware capabilities and export sanitized diagnostics with consent. |
 
-## Example walkthrough
+## Planned V1 walkthrough
 
 1. Scan the PC and review hardware capabilities.
 2. Choose resource permissions and a compatible local model.
@@ -26,6 +26,17 @@ The V1 design centers on a desktop workspace with six panels:
 
 The design targets Windows 10/11 x64, using Tauri 2, Svelte, TypeScript and Rust. An isolated inference worker communicates with the desktop shell through private Windows named pipes. Generation is intended to work offline after model assets are obtained with explicit consent and verified by SHA-256.
 
-## Project status
+## Development build
 
-This repository currently introduces the demo concept. The desktop application and installation instructions are not yet included. Hardware support, inference backends and enforcement capabilities require validation.
+Build from the repository root with Node.js, WebView2, and the stable x64 MSVC Rust toolchain. Run the worker integration tests from an unelevated terminal.
+
+```powershell
+npm ci
+npm run check
+npm run build
+cargo +stable-x86_64-pc-windows-msvc test --locked -p alir-runtime
+cargo +stable-x86_64-pc-windows-msvc build --locked --workspace
+.\target\debug\alir-desktop.exe
+```
+
+See the [build report](docs/BUILD_REPORT.md) for test results and remaining work, the [V1 plan](docs/ALIR_FINAL_V1_PLAN.md) for release criteria, and [the reference UI](ui/ALIR%20Interactive%20Desktop%20GUI.html) for the design prototype.

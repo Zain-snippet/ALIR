@@ -1,0 +1,761 @@
+<!DOCTYPE html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ALIR — Adaptive Local AI Runtime</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600&display=swap');
+    body {
+      font-family: 'Inter', sans-serif;
+      background-color: #090d16;
+      color: #e2e8f0;
+    }
+    .font-mono { font-family: 'JetBrains Mono', monospace; }
+    .glass {
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(12px);
+      border: 1px solid rgba(51, 65, 85, 0.6);
+    }
+    .nav-active {
+      background: linear-gradient(90deg, rgba(59, 130, 246, 0.22) 0%, rgba(59, 130, 246, 0.05) 100%);
+      border-left: 3px solid #3b82f6;
+      color: #60a5fa;
+    }
+    /* Custom scrollbar */
+    ::-webkit-scrollbar { width: 6px; height: 6px; }
+    ::-webkit-scrollbar-track { background: #0f172a; }
+    ::-webkit-scrollbar-thumb { background: #334155; border-radius: 3px; }
+    ::-webkit-scrollbar-thumb:hover { background: #475569; }
+    /* Toggle Switch */
+    .toggle-checkbox:checked { right: 0; border-color: #3b82f6; }
+    .toggle-checkbox:checked + .toggle-label { background-color: #2563eb; }
+    input[type=range] {
+      accent-color: #3b82f6;
+    }
+  </style>
+</head>
+<body class="h-screen w-screen overflow-hidden flex flex-col select-none">
+
+  <!-- Top Titlebar (Windows Desktop Shell Style) -->
+  <header class="h-11 bg-[#0b1120] border-b border-slate-800/80 flex items-center justify-between px-4 shrink-0">
+    <div class="flex items-center gap-3">
+      <div class="w-6 h-6 rounded bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/20">
+        <span class="font-bold text-xs text-white tracking-tighter">A</span>
+      </div>
+      <span class="font-semibold text-sm tracking-wide text-slate-100">ALIR</span>
+      <span class="text-xs px-2 py-0.5 rounded-full bg-slate-800 text-slate-400 border border-slate-700/60">v1.0.0-local</span>
+      <span class="hidden sm:inline-flex items-center gap-1.5 text-xs px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20">
+        <span class="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
+        Offline Ready
+      </span>
+    </div>
+
+    <div class="flex items-center gap-4">
+      <div class="hidden md:flex items-center gap-2 text-xs text-slate-400">
+        <span>Profile:</span>
+        <span id="header-profile-badge" class="font-medium text-blue-400 bg-blue-500/10 px-2 py-0.5 rounded border border-blue-500/20">Balanced</span>
+      </div>
+      <div class="hidden md:flex items-center gap-2 text-xs text-slate-400">
+        <span>Safety:</span>
+        <span id="header-safety-badge" class="font-medium text-emerald-400 bg-emerald-500/10 px-2 py-0.5 rounded border border-emerald-500/20">Normal</span>
+      </div>
+      <div class="flex items-center gap-1 text-slate-500 ml-2">
+        <button class="p-1 hover:bg-slate-800 rounded transition"><i data-lucide="minus" class="w-3.5 h-3.5"></i></button>
+        <button class="p-1 hover:bg-slate-800 rounded transition"><i data-lucide="square" class="w-3 h-3"></i></button>
+        <button class="p-1 hover:bg-rose-500/20 hover:text-rose-400 rounded transition"><i data-lucide="x" class="w-3.5 h-3.5"></i></button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Workspace -->
+  <div class="flex-1 flex overflow-hidden">
+
+    <!-- Sidebar Navigation -->
+    <aside class="w-56 bg-[#0d1424] border-r border-slate-800/80 flex flex-col justify-between shrink-0">
+      <nav class="p-3 space-y-1">
+        <div class="px-3 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Workspace</div>
+        <button onclick="switchPage('dashboard')" id="nav-dashboard" class="nav-btn nav-active w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-all text-slate-300 hover:bg-slate-800/50">
+          <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard
+        </button>
+        <button onclick="switchPage('chat')" id="nav-chat" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/50">
+          <i data-lucide="message-square" class="w-4 h-4"></i> Chat Workspace
+        </button>
+        <button onclick="switchPage('models')" id="nav-models" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/50">
+          <i data-lucide="boxes" class="w-4 h-4"></i> Model Library
+        </button>
+
+        <div class="px-3 pt-4 pb-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">System & Control</div>
+        <button onclick="switchPage('settings')" id="nav-settings" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/50">
+          <i data-lucide="sliders" class="w-4 h-4"></i> Resource Control
+        </button>
+        <button onclick="switchPage('monitoring')" id="nav-monitoring" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/50">
+          <i data-lucide="activity" class="w-4 h-4"></i> Monitoring
+        </button>
+        <button onclick="switchPage('diagnostics')" id="nav-diagnostics" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-md text-sm font-medium transition-all text-slate-400 hover:text-slate-200 hover:bg-slate-800/50">
+          <i data-lucide="shield-check" class="w-4 h-4"></i> Diagnostics
+        </button>
+      </nav>
+
+      <!-- Active Model Footer Card -->
+      <div class="p-3 border-t border-slate-800/80">
+        <div class="bg-slate-900/80 border border-slate-800 rounded-lg p-3">
+          <div class="flex items-center justify-between mb-1">
+            <span class="text-[10px] uppercase tracking-wider text-slate-500 font-semibold">Active Model</span>
+            <span class="w-2 h-2 rounded-full bg-emerald-400"></span>
+          </div>
+          <div id="sidebar-active-model" class="text-xs font-semibold text-slate-200 truncate">Mistral-7B-Instruct (Q4_K_M)</div>
+          <div class="text-[11px] text-slate-400 mt-0.5 flex justify-between">
+            <span>VRAM/RAM: 4.1 GB</span>
+            <span class="text-blue-400 font-mono">32.4 t/s</span>
+          </div>
+        </div>
+      </div>
+    </aside>
+
+    <!-- Dynamic Page Content Area -->
+    <main class="flex-1 overflow-y-auto p-6 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-blue-950/20 via-[#090d16] to-[#090d16]">
+
+      <!-- ==================== PAGE 1: DASHBOARD ==================== -->
+      <section id="page-dashboard" class="page-view space-y-6 max-w-6xl mx-auto">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 class="text-2xl font-bold text-white tracking-tight">System Overview</h1>
+            <p class="text-sm text-slate-400">Real-time hardware telemetry, safety status, and quick resource profile switching.</p>
+          </div>
+          <!-- Profile Selector -->
+          <div class="inline-flex bg-slate-900/90 p-1 rounded-lg border border-slate-800">
+            <button onclick="setProfile('Performance')" id="prof-Performance" class="profile-btn px-3 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-white transition">Performance</button>
+            <button onclick="setProfile('Balanced')" id="prof-Balanced" class="profile-btn px-3 py-1.5 rounded-md text-xs font-medium bg-blue-600 text-white shadow transition">Balanced</button>
+            <button onclick="setProfile('Eco')" id="prof-Eco" class="profile-btn px-3 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-white transition">Eco</button>
+          </div>
+        </div>
+
+        <!-- Safety Status Banner -->
+        <div id="safety-banner" class="flex items-center justify-between p-4 rounded-xl bg-emerald-500/10 border border-emerald-500/25">
+          <div class="flex items-center gap-3">
+            <div class="p-2 rounded-lg bg-emerald-500/20 text-emerald-400">
+              <i data-lucide="check-circle-2" class="w-5 h-5"></i>
+            </div>
+            <div>
+              <div class="text-sm font-semibold text-emerald-300">All Systems Stable — Normal Operation</div>
+              <div class="text-xs text-emerald-400/80">Operating within configured user ceilings. Sensors fresh (sampled &lt; 1s ago).</div>
+            </div>
+          </div>
+          <span class="text-xs font-mono text-emerald-400 bg-emerald-500/10 px-2.5 py-1 rounded border border-emerald-500/20">Dwell: OK</span>
+        </div>
+
+        <!-- Live Metric Cards -->
+        <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="glass rounded-xl p-5">
+            <div class="flex items-center justify-between text-slate-400 text-xs mb-3">
+              <span class="flex items-center gap-1.5"><i data-lucide="cpu" class="w-4 h-4 text-blue-400"></i> CPU Load</span>
+              <span class="font-mono text-[11px] bg-slate-800 px-1.5 py-0.5 rounded">Max: Auto</span>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <span id="dash-cpu" class="text-3xl font-bold text-white font-mono">28%</span>
+              <span class="text-xs text-slate-400">3.6 GHz</span>
+            </div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+              <div id="dash-cpu-bar" class="bg-blue-500 h-full rounded-full transition-all duration-500" style="width: 28%"></div>
+            </div>
+          </div>
+
+          <div class="glass rounded-xl p-5">
+            <div class="flex items-center justify-between text-slate-400 text-xs mb-3">
+              <span class="flex items-center gap-1.5"><i data-lucide="memory-stick" class="w-4 h-4 text-purple-400"></i> System RAM</span>
+              <span class="font-mono text-[11px] bg-slate-800 px-1.5 py-0.5 rounded">Budget: 8 GB</span>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <span id="dash-ram" class="text-3xl font-bold text-white font-mono">42%</span>
+              <span class="text-xs text-slate-400">6.7 / 16 GB</span>
+            </div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+              <div id="dash-ram-bar" class="bg-purple-500 h-full rounded-full transition-all duration-500" style="width: 42%"></div>
+            </div>
+          </div>
+
+          <div class="glass rounded-xl p-5">
+            <div class="flex items-center justify-between text-slate-400 text-xs mb-3">
+              <span class="flex items-center gap-1.5"><i data-lucide="thermometer" class="w-4 h-4 text-amber-400"></i> CPU Temp</span>
+              <span class="font-mono text-[11px] bg-emerald-500/10 text-emerald-400 px-1.5 py-0.5 rounded">Valid</span>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <span id="dash-temp" class="text-3xl font-bold text-white font-mono">52°C</span>
+              <span class="text-xs text-slate-400">Sensor OK</span>
+            </div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+              <div id="dash-temp-bar" class="bg-amber-400 h-full rounded-full transition-all duration-500" style="width: 52%"></div>
+            </div>
+          </div>
+
+          <div class="glass rounded-xl p-5">
+            <div class="flex items-center justify-between text-slate-400 text-xs mb-3">
+              <span class="flex items-center gap-1.5"><i data-lucide="zap" class="w-4 h-4 text-cyan-400"></i> GPU 1 (RTX 4060)</span>
+              <span class="font-mono text-[11px] bg-cyan-500/10 text-cyan-400 px-1.5 py-0.5 rounded">Enabled</span>
+            </div>
+            <div class="flex items-baseline gap-2">
+              <span id="dash-gpu" class="text-3xl font-bold text-white font-mono">12%</span>
+              <span class="text-xs text-slate-400">1.2 / 8.0 GB</span>
+            </div>
+            <div class="w-full bg-slate-800 h-1.5 rounded-full mt-3 overflow-hidden">
+              <div id="dash-gpu-bar" class="bg-cyan-400 h-full rounded-full transition-all duration-500" style="width: 12%"></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Live Resource Sparkline Chart (60s) -->
+        <div class="glass rounded-xl p-5">
+          <div class="flex items-center justify-between mb-4">
+            <div>
+              <h2 class="text-sm font-semibold text-white">Resource Usage (Last 60s)</h2>
+              <p class="text-xs text-slate-400">Continuous 1 Hz sampling across CPU, RAM, and dedicated GPU.</p>
+            </div>
+            <div class="flex items-center gap-4 text-xs">
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-blue-500"></span> CPU</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-purple-500"></span> RAM</span>
+              <span class="flex items-center gap-1.5"><span class="w-2.5 h-2.5 rounded-full bg-cyan-400"></span> GPU 1</span>
+            </div>
+          </div>
+          <div class="h-48 w-full relative">
+            <canvas id="dashChart" class="w-full h-full"></canvas>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 2: CHAT WORKSPACE ==================== -->
+      <section id="page-chat" class="page-view hidden h-full flex flex-col max-w-5xl mx-auto">
+        <div class="flex items-center justify-between mb-4 shrink-0">
+          <div>
+            <h1 class="text-xl font-bold text-white">Chat Workspace</h1>
+            <p class="text-xs text-slate-400">Local-only inference • Zero cloud/API fallback • Private named-pipe IPC</p>
+          </div>
+          <div class="flex items-center gap-3">
+            <div class="hidden sm:flex items-center gap-3 text-xs font-mono bg-slate-900/90 px-3 py-1.5 rounded-lg border border-slate-800">
+              <span class="text-slate-400">TTFT: <strong class="text-slate-200">180ms</strong></span>
+              <span class="text-slate-700">|</span>
+              <span class="text-slate-400">Speed: <strong id="chat-tps" class="text-blue-400">32.4 t/s</strong></span>
+              <span class="text-slate-700">|</span>
+              <span class="text-slate-400">Ctx: <strong class="text-slate-200">512/4096</strong></span>
+            </div>
+            <select id="chat-model-select" class="bg-slate-900 border border-slate-700 text-xs text-slate-200 rounded-lg px-3 py-1.5 focus:outline-none focus:border-blue-500">
+              <option>Mistral-7B (Q4_K_M)</option>
+              <option>Qwen3-8B (Q4_K_M)</option>
+              <option>Gemma-7B (Q4_K_M)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Messages Container -->
+        <div id="chat-messages" class="flex-1 overflow-y-auto glass rounded-xl p-5 space-y-5 mb-4">
+          <div class="flex items-start gap-3">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-cyan-500 flex items-center justify-center shrink-0 text-white font-bold text-xs">A</div>
+            <div class="bg-slate-800/70 border border-slate-700/60 rounded-2xl rounded-tl-none px-4 py-3 text-sm text-slate-200 max-w-2xl leading-relaxed">
+              Hello! I am running completely offline on your local hardware via ALIR's isolated Rust inference worker. No prompts or telemetry ever leave your PC. How can I help?
+            </div>
+          </div>
+          <div class="flex items-start gap-3 justify-end">
+            <div class="bg-blue-600/90 text-white rounded-2xl rounded-tr-none px-4 py-3 text-sm max-w-2xl leading-relaxed shadow-md">
+              Explain quantum computing simply.
+            </div>
+            <div class="w-8 h-8 rounded-lg bg-slate-700 flex items-center justify-center shrink-0 text-slate-200 text-xs">U</div>
+          </div>
+          <div class="flex items-start gap-3">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-cyan-500 flex items-center justify-center shrink-0 text-white font-bold text-xs">A</div>
+            <div class="bg-slate-800/70 border border-slate-700/60 rounded-2xl rounded-tl-none px-4 py-3 text-sm text-slate-200 max-w-2xl leading-relaxed">
+              Quantum computing uses the principles of quantum mechanics to perform calculations in fundamentally new ways. While classical computers use bits (either <code>0</code> or <code>1</code>), quantum computers use <strong>qubits</strong> that can represent a superposition of both states at once—allowing them to explore many possibilities simultaneously for specific complex problems.
+            </div>
+          </div>
+        </div>
+
+        <!-- Input Bar -->
+        <form onsubmit="sendChatMessage(event)" class="flex items-center gap-3 shrink-0">
+          <div class="flex-1 relative">
+            <input id="chat-input" type="text" placeholder="Type a message to your local model..." class="w-full bg-slate-900/90 border border-slate-700/80 rounded-xl pl-4 pr-12 py-3 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-blue-500 transition" />
+            <button type="button" onclick="clearChat()" title="Clear Chat" class="absolute right-3 top-1/2 -translate-y-1/2 text-slate-500 hover:text-slate-300">
+              <i data-lucide="trash-2" class="w-4 h-4"></i>
+            </button>
+          </div>
+          <button type="submit" class="bg-blue-600 hover:bg-blue-500 text-white px-5 py-3 rounded-xl font-medium text-sm flex items-center gap-2 transition shadow-lg shadow-blue-600/20">
+            <span>Send</span>
+            <i data-lucide="send" class="w-4 h-4"></i>
+          </button>
+        </form>
+      </section>
+
+      <!-- ==================== PAGE 3: MODEL LIBRARY ==================== -->
+      <section id="page-models" class="page-view hidden space-y-6 max-w-6xl mx-auto">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 class="text-2xl font-bold text-white tracking-tight">Model Library</h1>
+            <p class="text-sm text-slate-400">Browse, validate hardware fit, download with explicit consent, and manage local GGUF models.</p>
+          </div>
+          <div class="text-xs bg-slate-900 border border-slate-800 px-3 py-2 rounded-lg text-slate-300 flex items-center gap-2">
+            <i data-lucide="hard-drive" class="w-4 h-4 text-blue-400"></i>
+            Storage: <strong class="text-white">12.6 GB</strong> available
+          </div>
+        </div>
+
+        <!-- Tabs -->
+        <div class="flex gap-2 border-b border-slate-800 pb-3">
+          <button onclick="filterModels('all')" class="model-tab px-4 py-1.5 rounded-lg text-xs font-medium bg-blue-600 text-white">All Models (3)</button>
+          <button onclick="filterModels('downloaded')" class="model-tab px-4 py-1.5 rounded-lg text-xs font-medium text-slate-400 hover:bg-slate-800">Downloaded (1)</button>
+        </div>
+
+        <!-- Models Grid -->
+        <div class="grid grid-cols-1 gap-4">
+          <!-- Model 1 -->
+          <div class="glass rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="flex items-start gap-4">
+              <div class="w-12 h-12 rounded-xl bg-blue-500/15 border border-blue-500/30 flex items-center justify-center text-blue-400 font-bold text-lg shrink-0">M</div>
+              <div>
+                <div class="flex items-center gap-2.5">
+                  <h3 class="text-base font-semibold text-white">Mistral-7B-Instruct</h3>
+                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Compatible</span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">Q4_K_M</span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">Balanced general-purpose model • Est. RAM/VRAM: 4.8 GB (4096 ctx) • Integrity: SHA-256 Verified</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-slate-400 mr-2">4.1 GB</span>
+              <button onclick="loadModel('Mistral-7B-Instruct (Q4_K_M)')" class="px-4 py-2 rounded-lg text-xs font-medium bg-emerald-600 hover:bg-emerald-500 text-white transition">Loaded</button>
+            </div>
+          </div>
+
+          <!-- Model 2 -->
+          <div class="glass rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="flex items-start gap-4">
+              <div class="w-12 h-12 rounded-xl bg-purple-500/15 border border-purple-500/30 flex items-center justify-center text-purple-400 font-bold text-lg shrink-0">Q</div>
+              <div>
+                <div class="flex items-center gap-2.5">
+                  <h3 class="text-base font-semibold text-white">Qwen3-8B</h3>
+                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-amber-500/15 text-amber-400 border border-amber-500/30">Test Recommended</span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">Q4_K_M</span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">Strong reasoning & coding • Est. RAM/VRAM: 5.9 GB (near configured GPU budget)</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-slate-400 mr-2">4.9 GB</span>
+              <button onclick="alert('Explicit Consent Required: Download Qwen3-8B (4.9 GB) from Hugging Face to local storage?')" class="px-4 py-2 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white transition">Download</button>
+            </div>
+          </div>
+
+          <!-- Model 3 -->
+          <div class="glass rounded-xl p-5 flex flex-col md:flex-row md:items-center justify-between gap-4">
+            <div class="flex items-start gap-4">
+              <div class="w-12 h-12 rounded-xl bg-cyan-500/15 border border-cyan-500/30 flex items-center justify-center text-cyan-400 font-bold text-lg shrink-0">G</div>
+              <div>
+                <div class="flex items-center gap-2.5">
+                  <h3 class="text-base font-semibold text-white">Gemma-7B</h3>
+                  <span class="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">Compatible</span>
+                  <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-slate-800 text-slate-300">Q4_K_M</span>
+                </div>
+                <p class="text-xs text-slate-400 mt-1">Efficient local assistant • Est. RAM/VRAM: 5.1 GB • Supports CUDA & CPU</p>
+              </div>
+            </div>
+            <div class="flex items-center gap-2">
+              <span class="text-xs font-mono text-slate-400 mr-2">4.4 GB</span>
+              <button onclick="alert('Explicit Consent Required: Download Gemma-7B (4.4 GB) to local storage?')" class="px-4 py-2 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white transition">Download</button>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 4: RESOURCE CONTROL / SETTINGS ==================== -->
+      <section id="page-settings" class="page-view hidden space-y-6 max-w-6xl mx-auto">
+        <div class="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div>
+            <h1 class="text-2xl font-bold text-white tracking-tight">Resource Control</h1>
+            <p class="text-sm text-slate-400">Independent CPU, RAM, and per-GPU permissions. Disabled devices are never silently re-enabled.</p>
+          </div>
+          <div class="flex items-center gap-2">
+            <button onclick="resetSettings()" class="px-4 py-2 rounded-lg text-xs font-medium bg-slate-800 hover:bg-slate-700 text-slate-300 border border-slate-700 transition">Reset</button>
+            <button onclick="saveSettings()" class="px-4 py-2 rounded-lg text-xs font-medium bg-blue-600 hover:bg-blue-500 text-white shadow-lg shadow-blue-600/20 transition">Save Changes</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- CPU Settings -->
+          <div class="glass rounded-xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="cpu" class="w-5 h-5 text-blue-400"></i>
+                <h2 class="text-base font-semibold text-white">CPU Controls</h2>
+              </div>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-blue-500/10 text-blue-400 border border-blue-500/20">OS Job Object</span>
+            </div>
+
+            <div class="flex items-center justify-between py-2 border-b border-slate-800">
+              <div>
+                <div class="text-sm text-slate-200">Allow CPU Inference</div>
+                <div class="text-xs text-slate-500">Permit fallback or CPU-only model execution</div>
+              </div>
+              <input type="checkbox" checked class="w-4 h-4 accent-blue-600" />
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1.5">
+                <span class="text-slate-300">Maximum Inference Threads</span>
+                <span id="cpu-threads-val" class="font-mono text-blue-400">Auto (8 max)</span>
+              </div>
+              <input id="cpu-threads-slider" type="range" min="1" max="16" value="8" oninput="document.getElementById('cpu-threads-val').innerText = this.value + ' threads'" class="w-full" />
+              <p class="text-[11px] text-slate-500 mt-1">Note: Thread count is not a guaranteed CPU percentage.</p>
+            </div>
+          </div>
+
+          <!-- RAM Settings -->
+          <div class="glass rounded-xl p-5 space-y-4">
+            <div class="flex items-center justify-between">
+              <div class="flex items-center gap-2.5">
+                <i data-lucide="memory-stick" class="w-5 h-5 text-purple-400"></i>
+                <h2 class="text-base font-semibold text-white">RAM Budget</h2>
+              </div>
+              <span class="text-[10px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-400 border border-amber-500/20">Soft Limit</span>
+            </div>
+
+            <div>
+              <div class="flex justify-between text-xs mb-1.5">
+                <span class="text-slate-300">Max RAM for AI Runtime</span>
+                <span id="ram-budget-val" class="font-mono text-purple-400">8 GB</span>
+              </div>
+              <input id="ram-budget-slider" type="range" min="2" max="14" value="8" oninput="document.getElementById('ram-budget-val').innerText = this.value + ' GB'" class="w-full" />
+            </div>
+
+            <div class="bg-slate-900/70 rounded-lg p-3 border border-slate-800 text-xs text-slate-400">
+              <strong class="text-slate-300">Windows OS Reserve:</strong> Keeping remaining memory free for system stability and background apps.
+            </div>
+          </div>
+        </div>
+
+        <!-- Per-GPU Permission Gate -->
+        <div class="space-y-4">
+          <h2 class="text-base font-semibold text-white">Per-GPU Permission Gate</h2>
+          <div class="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <!-- GPU 0: Intel iGPU -->
+            <div class="glass rounded-xl p-5 space-y-4">
+              <div class="flex items-start justify-between">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h3 class="text-sm font-semibold text-white">GPU 0: Intel(R) UHD Graphics</h3>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-slate-800 text-slate-400">iGPU • Shared RAM</span>
+                  </div>
+                  <p class="text-xs text-slate-500 mt-0.5">Compute cap: Best-effort / Driver dependent</p>
+                </div>
+                <label class="inline-flex items-center cursor-pointer">
+                  <input type="checkbox" class="sr-only peer" id="gpu0-toggle" onchange="toggleGpuStatus(0, this.checked)" />
+                  <div class="w-10 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-blue-600"></div>
+                </label>
+              </div>
+              <div id="gpu0-badge" class="text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-1.5 rounded-lg">
+                Disabled — Never passed to inference or used as fallback.
+              </div>
+            </div>
+
+            <!-- GPU 1: NVIDIA dGPU -->
+            <div class="glass rounded-xl p-5 space-y-4 border-blue-500/30">
+              <div class="flex items-start justify-between">
+                <div>
+                  <div class="flex items-center gap-2">
+                    <h3 class="text-sm font-semibold text-white">GPU 1: NVIDIA GeForce RTX 4060</h3>
+                    <span class="text-[10px] px-1.5 py-0.5 rounded bg-cyan-500/10 text-cyan-400 border border-cyan-500/20">dGPU • 8 GB VRAM</span>
+                  </div>
+                  <p class="text-xs text-slate-500 mt-0.5">Backend: CUDA / mistral.rs • Enforcement: Backend-enforced</p>
+                </div>
+                <label class="inline-flex items-center cursor-pointer">
+                  <input type="checkbox" checked class="sr-only peer" id="gpu1-toggle" onchange="toggleGpuStatus(1, this.checked)" />
+                  <div class="w-10 h-5 bg-slate-700 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-white after:rounded-full after:h-4 after:w-4 after:transition-all relative peer-checked:bg-blue-600"></div>
+                </label>
+              </div>
+              <div>
+                <div class="flex justify-between text-xs mb-1">
+                  <span class="text-slate-300">VRAM Budget</span>
+                  <span id="gpu1-vram-val" class="font-mono text-cyan-400">6.0 GB / 8.0 GB</span>
+                </div>
+                <input type="range" min="1" max="8" step="0.5" value="6" oninput="document.getElementById('gpu1-vram-val').innerText = this.value + ' GB / 8.0 GB'" class="w-full" />
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 5: MONITORING ==================== -->
+      <section id="page-monitoring" class="page-view hidden space-y-6 max-w-6xl mx-auto">
+        <div class="flex items-center justify-between">
+          <div>
+            <h1 class="text-2xl font-bold text-white tracking-tight">Monitoring & Telemetry</h1>
+            <p class="text-sm text-slate-400">Detailed per-device history, sensor confidence, and adaptive controller action log.</p>
+          </div>
+          <div class="flex gap-1 bg-slate-900 p-1 rounded-lg border border-slate-800 text-xs">
+            <button class="px-3 py-1 rounded bg-blue-600 text-white">1m</button>
+            <button class="px-3 py-1 rounded text-slate-400 hover:text-white">5m</button>
+            <button class="px-3 py-1 rounded text-slate-400 hover:text-white">15m</button>
+            <button class="px-3 py-1 rounded text-slate-400 hover:text-white">1h</button>
+          </div>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div class="glass rounded-xl p-5">
+            <div class="text-xs text-slate-400 mb-1">CPU Utilization</div>
+            <div class="text-2xl font-bold font-mono text-white">34% <span class="text-xs font-normal text-slate-400">3.6 GHz</span></div>
+          </div>
+          <div class="glass rounded-xl p-5">
+            <div class="text-xs text-slate-400 mb-1">Memory Working Set</div>
+            <div class="text-2xl font-bold font-mono text-white">5.1 GB <span class="text-xs font-normal text-slate-400">(AI Process)</span></div>
+          </div>
+          <div class="glass rounded-xl p-5">
+            <div class="text-xs text-slate-400 mb-1">GPU 1 Dedicated VRAM</div>
+            <div class="text-2xl font-bold font-mono text-cyan-400">4.1 GB <span class="text-xs font-normal text-slate-400">/ 8.0 GB</span></div>
+          </div>
+        </div>
+
+        <!-- Controller Event Log -->
+        <div class="glass rounded-xl p-5">
+          <h2 class="text-sm font-semibold text-white mb-3">Adaptive Controller Action Log</h2>
+          <div class="font-mono text-xs space-y-2 max-h-64 overflow-y-auto">
+            <div class="flex gap-3 text-slate-400 border-b border-slate-800/60 pb-2">
+              <span class="text-slate-500">22:38:12</span>
+              <span class="text-emerald-400">[INFO]</span>
+              <span>Safety state verified: NORMAL. All sensor timestamps valid (&lt;1s).</span>
+            </div>
+            <div class="flex gap-3 text-slate-400 border-b border-slate-800/60 pb-2">
+              <span class="text-slate-500">22:37:40</span>
+              <span class="text-blue-400">[WORKER]</span>
+              <span>Loaded Mistral-7B-Instruct (Q4_K_M) on GPU 1 (CUDA).</span>
+            </div>
+            <div class="flex gap-3 text-slate-400 border-b border-slate-800/60 pb-2">
+              <span class="text-slate-500">22:37:15</span>
+              <span class="text-amber-400">[GATE]</span>
+              <span>GPU 0 (Intel UHD) excluded by user permission policy.</span>
+            </div>
+            <div class="flex gap-3 text-slate-400 pb-2">
+              <span class="text-slate-500">22:37:01</span>
+              <span class="text-cyan-400">[PROBE]</span>
+              <span>Launch hardware scan completed in 412ms. Report generated.</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ==================== PAGE 6: DIAGNOSTICS & ABOUT ==================== -->
+      <section id="page-diagnostics" class="page-view hidden space-y-6 max-w-5xl mx-auto">
+        <div class="glass rounded-xl p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div class="flex items-center gap-4">
+            <div class="w-14 h-14 rounded-2xl bg-gradient-to-br from-blue-500 to-cyan-400 flex items-center justify-center shadow-lg shadow-blue-500/20 text-white font-bold text-2xl">A</div>
+            <div>
+              <h1 class="text-2xl font-bold text-white">ALIR — Adaptive Local AI Runtime</h1>
+              <p class="text-sm text-slate-400">Version 1.0.0 • Local-Only Windows Edition • Privacy First</p>
+            </div>
+          </div>
+          <button onclick="runDiagnostics()" id="btn-run-diag" class="px-5 py-2.5 rounded-lg text-sm font-medium bg-blue-600 hover:bg-blue-500 text-white transition flex items-center gap-2 shrink-0">
+            <i data-lucide="stethoscope" class="w-4 h-4"></i> Run Diagnostics
+          </button>
+        </div>
+
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+          <div class="glass rounded-xl p-5 space-y-3">
+            <h2 class="text-sm font-semibold text-white mb-2">System Information</h2>
+            <div class="flex justify-between text-sm border-b border-slate-800 pb-2"><span class="text-slate-400">OS</span><span class="text-slate-200">Windows 11 x64</span></div>
+            <div class="flex justify-between text-sm border-b border-slate-800 pb-2"><span class="text-slate-400">CPU</span><span class="text-slate-200">Intel Core i7-13700H</span></div>
+            <div class="flex justify-between text-sm border-b border-slate-800 pb-2"><span class="text-slate-400">RAM</span><span class="text-slate-200">16 GB DDR5</span></div>
+            <div class="flex justify-between text-sm border-b border-slate-800 pb-2"><span class="text-slate-400">GPU 0</span><span class="text-slate-200">Intel(R) UHD Graphics (iGPU)</span></div>
+            <div class="flex justify-between text-sm"><span class="text-slate-400">GPU 1</span><span class="text-slate-200">NVIDIA GeForce RTX 4060 (8 GB)</span></div>
+          </div>
+
+          <div class="glass rounded-xl p-5 space-y-3">
+            <h2 class="text-sm font-semibold text-white mb-2">Compatibility Checks</h2>
+            <div class="flex items-center justify-between text-sm border-b border-slate-800 pb-2">
+              <span class="text-slate-300">Inference Backend (mistral.rs)</span>
+              <span class="text-emerald-400 flex items-center gap-1"><i data-lucide="check" class="w-4 h-4"></i> Ready</span>
+            </div>
+            <div class="flex items-center justify-between text-sm border-b border-slate-800 pb-2">
+              <span class="text-slate-300">GPU Acceleration (CUDA)</span>
+              <span class="text-emerald-400 flex items-center gap-1"><i data-lucide="check" class="w-4 h-4"></i> Supported</span>
+            </div>
+            <div class="flex items-center justify-between text-sm border-b border-slate-800 pb-2">
+              <span class="text-slate-300">Thermal Sensors</span>
+              <span class="text-emerald-400 flex items-center gap-1"><i data-lucide="check" class="w-4 h-4"></i> Valid</span>
+            </div>
+            <div class="flex items-center justify-between text-sm">
+              <span class="text-slate-300">Offline Privacy Guarantee</span>
+              <span class="text-emerald-400 flex items-center gap-1"><i data-lucide="check" class="w-4 h-4"></i> No Telemetry</span>
+            </div>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    lucide.createIcons();
+
+    // Navigation switching
+    function switchPage(pageId) {
+      document.querySelectorAll('.page-view').forEach(el => el.classList.add('hidden'));
+      document.getElementById('page-' + pageId).classList.remove('hidden');
+
+      document.querySelectorAll('.nav-btn').forEach(btn => {
+        btn.classList.remove('nav-active', 'text-slate-300');
+        btn.classList.add('text-slate-400');
+      });
+      const activeBtn = document.getElementById('nav-' + pageId);
+      activeBtn.classList.add('nav-active', 'text-slate-300');
+      activeBtn.classList.remove('text-slate-400');
+    }
+
+    // Profile switching
+    function setProfile(profile) {
+      document.getElementById('header-profile-badge').innerText = profile;
+      document.querySelectorAll('.profile-btn').forEach(b => {
+        b.className = 'profile-btn px-3 py-1.5 rounded-md text-xs font-medium text-slate-400 hover:text-white transition';
+      });
+      document.getElementById('prof-' + profile).className = 'profile-btn px-3 py-1.5 rounded-md text-xs font-medium bg-blue-600 text-white shadow transition';
+    }
+
+    // GPU Toggle helper
+    function toggleGpuStatus(index, isEnabled) {
+      if (index === 0) {
+        const badge = document.getElementById('gpu0-badge');
+        if (isEnabled) {
+          badge.className = 'text-xs text-emerald-400 bg-emerald-500/10 border border-emerald-500/20 px-3 py-1.5 rounded-lg';
+          badge.innerText = 'Enabled — Available for shared-memory inference.';
+        } else {
+          badge.className = 'text-xs text-rose-400 bg-rose-500/10 border border-rose-500/20 px-3 py-1.5 rounded-lg';
+          badge.innerText = 'Disabled — Never passed to inference or used as fallback.';
+        }
+      }
+    }
+
+    function saveSettings() {
+      alert('Resource controls saved and acknowledged by Rust Runtime Core.');
+    }
+
+    function resetSettings() {
+      document.getElementById('cpu-threads-slider').value = 8;
+      document.getElementById('cpu-threads-val').innerText = 'Auto (8 max)';
+      document.getElementById('ram-budget-slider').value = 8;
+      document.getElementById('ram-budget-val').innerText = '8 GB';
+    }
+
+    function loadModel(name) {
+      document.getElementById('sidebar-active-model').innerText = name;
+      alert(name + ' is now active in the isolated inference worker.');
+    }
+
+    function runDiagnostics() {
+      const btn = document.getElementById('btn-run-diag');
+      btn.innerText = 'Scanning...';
+      setTimeout(() => {
+        btn.innerHTML = '<i data-lucide="stethoscope" class="w-4 h-4"></i> Run Diagnostics';
+        lucide.createIcons();
+        alert('Diagnostics complete: All supported hardware checks passed.');
+      }, 600);
+    }
+
+    // Chat simulation
+    function sendChatMessage(e) {
+      e.preventDefault();
+      const input = document.getElementById('chat-input');
+      const text = input.value.trim();
+      if (!text) return;
+
+      const container = document.getElementById('chat-messages');
+      container.innerHTML += `
+        <div class="flex items-start gap-3 justify-end">
+          <div class="bg-blue-600/90 text-white rounded-2xl rounded-tr-none px-4 py-3 text-sm max-w-2xl leading-relaxed shadow-md">${text}</div>
+          <div class="w-8 h-8 rounded-lg bg-slate-700 flex items-center justify-center shrink-0 text-slate-200 text-xs">U</div>
+        </div>
+      `;
+      input.value = '';
+      container.scrollTop = container.scrollHeight;
+
+      setTimeout(() => {
+        container.innerHTML += `
+          <div class="flex items-start gap-3">
+            <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-600 to-cyan-500 flex items-center justify-center shrink-0 text-white font-bold text-xs">A</div>
+            <div class="bg-slate-800/70 border border-slate-700/60 rounded-2xl rounded-tl-none px-4 py-3 text-sm text-slate-200 max-w-2xl leading-relaxed">
+              [Local Simulated Response] Processed offline via ALIR IPC worker using your configured resource limits.
+            </div>
+          </div>
+        `;
+        container.scrollTop = container.scrollHeight;
+      }, 450);
+    }
+
+    function clearChat() {
+      document.getElementById('chat-messages').innerHTML = '';
+    }
+
+    // Live Sparkline Canvas Chart
+    const canvas = document.getElementById('dashChart');
+    const ctx = canvas.getContext('2d');
+    const points = 40;
+    let cpuData = Array.from({length: points}, () => 20 + Math.random() * 15);
+    let ramData = Array.from({length: points}, () => 38 + Math.random() * 8);
+    let gpuData = Array.from({length: points}, () => 8 + Math.random() * 12);
+
+    function drawChart() {
+      const w = canvas.width = canvas.parentElement.clientWidth;
+      const h = canvas.height = canvas.parentElement.clientHeight;
+      ctx.clearRect(0, 0, w, h);
+
+      // Grid lines
+      ctx.strokeStyle = 'rgba(51, 65, 85, 0.35)';
+      ctx.lineWidth = 1;
+      for (let i = 0; i <= 4; i++) {
+        const y = (h / 4) * i;
+        ctx.beginPath();
+        ctx.moveTo(0, y);
+        ctx.lineTo(w, y);
+        ctx.stroke();
+      }
+
+      const drawLine = (data, color) => {
+        ctx.beginPath();
+        ctx.strokeStyle = color;
+        ctx.lineWidth = 2;
+        data.forEach((val, i) => {
+          const x = (i / (points - 1)) * w;
+          const y = h - (val / 100) * h;
+          if (i === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
+        });
+        ctx.stroke();
+      };
+
+      drawLine(cpuData, '#3b82f6');
+      drawLine(ramData, '#a855f7');
+      drawLine(gpuData, '#22d3ee');
+    }
+
+    setInterval(() => {
+      const nextCpu = Math.max(10, Math.min(85, Math.round(cpuData[cpuData.length - 1] + (Math.random() * 10 - 5))));
+      const nextRam = Math.max(30, Math.min(75, Math.round(ramData[ramData.length - 1] + (Math.random() * 4 - 2))));
+      const nextGpu = Math.max(5, Math.min(90, Math.round(gpuData[gpuData.length - 1] + (Math.random() * 8 - 4))));
+      const nextTemp = 48 + Math.round(nextCpu / 6);
+
+      cpuData.push(nextCpu); cpuData.shift();
+      ramData.push(nextRam); ramData.shift();
+      gpuData.push(nextGpu); gpuData.shift();
+
+      document.getElementById('dash-cpu').innerText = nextCpu + '%';
+      document.getElementById('dash-cpu-bar').style.width = nextCpu + '%';
+      document.getElementById('dash-ram').innerText = nextRam + '%';
+      document.getElementById('dash-ram-bar').style.width = nextRam + '%';
+      document.getElementById('dash-gpu').innerText = nextGpu + '%';
+      document.getElementById('dash-gpu-bar').style.width = nextGpu + '%';
+      document.getElementById('dash-temp').innerText = nextTemp + '°C';
+      document.getElementById('dash-temp-bar').style.width = nextTemp + '%';
+
+      drawChart();
+    }, 1000);
+
+    window.addEventListener('resize', drawChart);
+    drawChart();
+  </script>
+</body>
+</html>

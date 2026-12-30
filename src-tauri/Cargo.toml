@@ -1,0 +1,11 @@
+[package]
+name = "alir-desktop"
+version.workspace = true
+edition.workspace = true
+
+[build-dependencies]
+tauri-build = "2"
+
+[dependencies]
+alir-runtime = { path = "../crates/alir-runtime" }
+tauri = "2"

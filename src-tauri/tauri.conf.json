@@ -1,0 +1,15 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "ALIR",
+  "version": "0.1.0",
+  "identifier": "com.zainsnippet.alir",
+  "build": {
+    "beforeBuildCommand": "npm run build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [{ "label": "main", "title": "ALIR — Adaptive Local AI Runtime", "width": 1120, "height": 760, "minWidth": 780, "minHeight": 540 }],
+    "security": { "csp": "default-src 'self'; connect-src ipc: http://ipc.localhost; style-src 'self'; img-src 'self' data:; object-src 'none'; base-uri 'none'; form-action 'none'" }
+  },
+  "bundle": { "active": false }
+}

@@ -1,0 +1,38 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - name: Install frontend dependencies
+        run: npm ci
+      - name: Check frontend
+        run: npm run check
+      - name: Build frontend
+        run: npm run build
+      - name: Select the stable MSVC toolchain
+        run: rustup default stable-x86_64-pc-windows-msvc
+      - name: Check Rust formatting
+        run: cargo fmt --all -- --check
+      - name: Run framed protocol tests
+        run: cargo test --locked -p alir-runtime --lib
+      - name: Build the desktop and worker
+        run: cargo build --locked --workspace
