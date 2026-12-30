@@ -2,7 +2,7 @@
 
 ## Scope
 
-This checkpoint covers Phase 0 environment discovery and ticket 001. The desktop shell exposes a worker connection check using the reference prototype's dark sidebar and dashboard. The original HTML in [ui](../ui) is retained as a design reference outside the packaged frontend.
+This checkpoint covers Phase 0 environment discovery, the ticket 001 foundation, and the ticket 002 hardware diagnostics and telemetry foundation. The desktop shell takes its sidebar, dashboard, colors, and panel names from the supplied HTML. The [reference UI](../ui/ALIR%20Interactive%20Desktop%20GUI.html) stays outside the packaged frontend.
 
 ## Environment
 
@@ -22,22 +22,32 @@ Tauri documents [the full Windows MSVC prerequisites](https://v2.tauri.app/start
 
 ## Phase 0
 
-The host cannot validate the Windows hardware matrix. It exposes one integrated graphics adapter and cannot cover discrete Intel, AMD, NVIDIA, or hybrid systems, Windows 11, or the required memory tiers. Candle and mistral.rs were reviewed as CPU candidates. A shared-model runtime comparison, sustained offline run, and resource measurements remain open. [Candle installation](https://huggingface.github.io/candle/guide/installation.html) and [mistral.rs hardware support](https://docs.mistralrs.dev/reference/hardware-support/) describe their respective toolchain and hardware requirements.
+The V1 release gate requires Windows 10 and 11, different memory tiers, and several GPU configurations. The available host exposes one Intel integrated adapter. Validating discrete and hybrid adapters, disabled-device behavior on a multi-adapter system, per-device memory limits, and a clean install on the target matrix requires access to other machines.
+
+Candle and mistral.rs were reviewed as CPU candidates. The engine selection gate remains open. It requires both engines running the same local model, quantization, context, and prompt, with load time, time to first token, tokens per second, peak memory, cancellation latency, sustained stability, and offline behavior measured on a comparable baseline. The current worker only performs an IPC probe. [Candle installation](https://huggingface.github.io/candle/guide/installation.html) and [mistral.rs hardware support](https://docs.mistralrs.dev/reference/hardware-support/) describe their toolchain and hardware requirements.
 
 ## Checks
 
-Results are recorded below as the checkpoint is verified.
+| Check | Result |
+| --- | --- |
+| `cargo fmt --all -- --check` | Passed. |
+| `npm run check` and `npm run build` | Passed for the foundation with zero typecheck errors or warnings. |
+| `cargo +stable-x86_64-pc-windows-gnu test -p alir-runtime` | Passed eight unit tests, two named-pipe integration tests, and a failure-injection program that checks worker exit and timeout. |
+| Local MSVC linker probe | Blocked by missing `link.exe` and Windows SDK. |
+| GitHub Actions MSVC workflow | The [foundation build](https://github.com/Zain-snippet/ALIR/actions/runs/52689028882) passed formatting, frontend typecheck and build, protocol unit tests, and the desktop and worker build. |
 
 ## Acceptance review
 
 | Area | Status |
 | --- | --- |
 | Portability | Local and CI build checks cover one configuration each. Clean installation on the Windows 10/11 baseline remains open. |
-| Hardware detection | Ticket 002 pending. |
+| Hardware detection | [Native Windows profiler](../crates/alir-runtime/src/hardware.rs) reads OS build, CPU model and instruction sets, processor count, RAM, app-data volume space, and DXGI adapters. Adapter rows separate dedicated video memory from shared system memory. Driver versions, per-GPU counters, thermal providers, and hardware change event handling remain open. |
 | Model fit and offline/privacy | Tickets 004 and 005 pending. |
 | CPU, RAM, and GPU permissions and budgets | Ticket 003 pending. |
 | Adaptive control | Ticket 006 pending. |
 | Reliability | Ticket 001 implements a probe deadline and process cleanup. Inference cancellation, sustained worker sessions, shutdown during generation, and sensor-loss behavior remain open. |
-| Usability | Prototype-inspired dashboard shell is present. The six runtime panels and onboarding remain open. |
+| Usability | Dashboard and About & Diagnostics show live CPU and RAM and the actual worker probe result. About & Diagnostics adds a hardware rescan and per-adapter inventory. Chat, Model Library, Resource Control, Monitoring, and onboarding remain open. |
 
 The protocol caps message size before allocating and rejects malformed schemas, unknown commands, unsupported versions, and mismatched request IDs. The pipe uses an explicit current-user DACL, rejects remote clients, and checks the peer process on each side. [Microsoft named-pipe security reference](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights).
+
+Telemetry keeps up to 60 one-second samples in memory. The platform supplies CPU and RAM counters. Temperature reads as Unavailable because this checkpoint has no thermal provider. A sampling gap marks the preceding CPU/RAM sample stale and resets the CPU-load baseline. The probe worker does not receive the hardware report, and the UI assets have no remote runtime dependency.

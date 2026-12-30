@@ -1,5 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+#[cfg(windows)]
+mod diagnostics;
+
 #[tauri::command]
 async fn probe_worker() -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(|| {
@@ -17,10 +20,19 @@ async fn probe_worker() -> Result<(), String> {
 }
 
 fn main() {
-    if let Err(error) = tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![probe_worker])
-        .run(tauri::generate_context!())
-    {
+    let builder = tauri::Builder::default();
+    #[cfg(windows)]
+    let builder = builder
+        .setup(diagnostics::setup)
+        .invoke_handler(tauri::generate_handler![
+            probe_worker,
+            diagnostics::hardware_report,
+            diagnostics::telemetry_history,
+        ]);
+    #[cfg(not(windows))]
+    let builder = builder.invoke_handler(tauri::generate_handler![probe_worker]);
+
+    if let Err(error) = builder.run(tauri::generate_context!()) {
         eprintln!("ALIR could not start: {error}");
         std::process::exit(1);
     }
