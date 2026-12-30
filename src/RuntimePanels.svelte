@@ -20,6 +20,7 @@
   let maxOutput = $derived(Math.max(1, (runtime?.context ?? context) - 1));
   let cudaAdapters = $derived((report?.adapters ?? []).filter((adapter) => !adapter.software && adapter.vendorId === 0x10de));
   let commandBusy = $state(false);
+  let importingModel = $state(false);
   let chatBusy = $state(false);
   let consent = $state(false);
   let removeConsent = $state(false);
@@ -47,6 +48,7 @@
   let skipped = $state(false);
   let welcome = $state(false);
   let started = $state(false);
+  let libraryRequest = 0;
   const steps = [
     { page: 'diagnostics', label: 'Review this PC' },
     { page: 'resources', label: 'Allow resources' },
@@ -56,7 +58,10 @@
   ] as const;
 
   async function refreshLibrary(initial = false, modelId = catalog?.entry.id) {
-    catalog = await getLibrary(modelId);
+    const request = ++libraryRequest;
+    const next = await getLibrary(modelId);
+    if (request !== libraryRequest) return;
+    catalog = next;
     if (initial || !path) {
       path = catalog.localPath;
       context = catalog.defaultContext;
@@ -85,6 +90,29 @@
     consent = false;
     removeConsent = false;
     await refreshLibrary(true, id);
+  }
+
+  async function changeModel(id: string) {
+    commandBusy = true;
+    error = '';
+    try {
+      await selectModel(id);
+    } catch (failure) {
+      error = String(failure);
+    } finally {
+      commandBusy = false;
+    }
+  }
+
+  async function addModel() {
+    importingModel = true;
+    try {
+      await command('import_local_model', undefined, async (id) => {
+        if (typeof id === 'string') await selectModel(id);
+      });
+    } finally {
+      importingModel = false;
+    }
   }
 
   async function options(profile: Profile, offline: boolean) {
@@ -343,11 +371,8 @@
 {#if page === 'models'}
   <h1>Model Library</h1>
   <div class="actions">
-    <button disabled={commandBusy || chatBusy} onclick={() => {
-      void command('import_local_model', undefined, async (id) => {
-        if (typeof id === 'string') await selectModel(id);
-      });
-    }}>Add local model</button>
+    <button disabled={commandBusy || chatBusy} onclick={addModel}>Add local model</button>
+    {#if importingModel}<span role="status">Waiting for a file or checking the selected model…</span>{/if}
   </div>
   <p class="muted">Choose a single Qwen2 or dense Qwen3 text model in GGUF format. The file stays where it is.</p>
   {#if catalog}
@@ -355,10 +380,7 @@
     <section aria-label="Model">
       <label>Model
         <select value={catalog.entry.id} disabled={commandBusy || chatBusy}
-          onchange={(event) => {
-            const id = event.currentTarget.value;
-            void selectModel(id).catch((failure) => { error = String(failure); });
-          }}>
+          onchange={(event) => { void changeModel(event.currentTarget.value); }}>
           {#each catalog.choices as choice (choice.id)}
             <option value={choice.id}>{choice.name}</option>
           {/each}
