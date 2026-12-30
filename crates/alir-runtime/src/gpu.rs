@@ -56,6 +56,10 @@ pub fn open_cuda(adapter_id: &str) -> Result<Device> {
         } && device_luid == requested;
         if matches {
             ensure!(
+                node_mask == 1,
+                "Linked or non-primary DXGI device nodes are unsupported"
+            );
+            ensure!(
                 selected.replace(ordinal as usize).is_none(),
                 "CUDA returned multiple ordinals for this adapter identity"
             );

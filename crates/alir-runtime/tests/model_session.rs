@@ -20,7 +20,7 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
     let memory_limit = std::env::var("ALIR_TEST_RAM_MIB")
         .ok()
         .and_then(|text| text.parse::<u64>().ok())
-        .unwrap_or(1536);
+        .unwrap_or(2560);
     assert!(memory_limit * 1024 * 1024 >= estimated_memory(DEFAULT_CONTEXT).unwrap());
     let (mut session, load_ms) = Session::load(
         Path::new(env!("CARGO_BIN_EXE_alir-worker")),
@@ -86,4 +86,27 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
         .generate(synth("Say hello.", 8), &cancel, |_| true)
         .unwrap();
     assert!(stats.generated_tokens > 0);
+
+    let stats = session
+        .generate(
+            synth("In three short sentences, explain how rain forms.", 32),
+            &cancel,
+            |_| true,
+        )
+        .unwrap();
+    assert!(stats.generated_tokens >= 8);
+    assert!(
+        stats
+            .peak_worker_commit_mib
+            .is_some_and(|mib| mib <= memory_limit)
+    );
+    println!(
+        "benchmark prompt_tokens={} generated_tokens={} ttft_ms={:?} elapsed_ms={} tokens_per_second={:.2} peak_worker_commit_mib={:?}",
+        stats.prompt_tokens,
+        stats.generated_tokens,
+        stats.time_to_first_token_ms,
+        stats.elapsed_ms,
+        stats.tokens_per_second,
+        stats.peak_worker_commit_mib
+    );
 }

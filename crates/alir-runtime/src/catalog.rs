@@ -79,6 +79,16 @@ fn open_read_only(path: &Path) -> std::io::Result<File> {
 }
 
 pub fn estimated_memory(context: usize) -> Result<u64> {
+    // Qwen's native CPU load and prefill exceeded the disk-weight estimate.
+    // This allowance includes Candle's temporary tensor and backend allocations.
+    estimated_tensor_memory(context, 1292 * MIB)
+}
+
+pub fn estimated_gpu_memory(context: usize) -> Result<u64> {
+    estimated_tensor_memory(context, 192 * MIB)
+}
+
+fn estimated_tensor_memory(context: usize, workspace: u64) -> Result<u64> {
     ensure!(
         (256..=MAX_CONTEXT).contains(&context),
         "Context must be 256–{MAX_CONTEXT} tokens"
@@ -87,7 +97,6 @@ pub fn estimated_memory(context: usize) -> Result<u64> {
     let embedding = 151_936 * 1024 * 4;
     // Qwen3 has 28 blocks, eight KV heads, 128 values per head, for both K and V.
     let kv = (context as u64) * 28 * 8 * 128 * 2 * 4;
-    let workspace = 192 * MIB;
     Ok(catalog().model.model_bytes + embedding + kv + workspace)
 }
 
@@ -99,6 +108,10 @@ mod tests {
     fn catalog_and_fit_bounds_are_consistent() {
         assert_eq!(catalog().model.sha256.len(), 64);
         assert!(estimated_memory(DEFAULT_CONTEXT).unwrap() > catalog().model.model_bytes);
+        assert_eq!(
+            estimated_memory(DEFAULT_CONTEXT).unwrap().div_ceil(MIB),
+            2432
+        );
         assert!(
             estimated_memory(MAX_CONTEXT).unwrap() > estimated_memory(DEFAULT_CONTEXT).unwrap()
         );

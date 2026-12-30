@@ -162,3 +162,22 @@ pub fn remove_catalog_model(inference: State<'_, Inference>, consent: bool) -> R
         Err(error) => Err(error.to_string()),
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn offline_mode_refuses_network_before_creating_model_directory() {
+        let mut suffix = [0u8; 8];
+        getrandom::fill(&mut suffix).unwrap();
+        let data =
+            std::env::temp_dir().join(format!("alir-offline-{:x}", u64::from_le_bytes(suffix)));
+        let inference = Inference::open(&data);
+        assert_eq!(
+            download(&inference.0).unwrap_err().kind(),
+            io::ErrorKind::PermissionDenied
+        );
+        assert!(!data.exists());
+    }
+}

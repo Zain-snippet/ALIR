@@ -282,7 +282,11 @@ fn open_worker(executable: &Path, threads: Option<u32>) -> io::Result<(File, Wor
         .args([&name, &std::process::id().to_string()])
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(if std::env::var_os("ALIR_WORKER_DIAGNOSTICS").is_some() {
+            Stdio::inherit()
+        } else {
+            Stdio::null()
+        });
     if let Some(threads) = threads {
         command
             .env("RAYON_NUM_THREADS", threads.to_string())
@@ -428,7 +432,7 @@ impl Session {
                 self.write(id, protocol::Command::Cancel)?;
                 cancel_deadline = Some(Instant::now() + Duration::from_secs(15));
             }
-            if let Some(response) = available::<Response>(&mut self.pipe)? {
+            if let Some(response) = self.poll_reply()? {
                 protocol::validate_identity(response.version, response.id, id)?;
                 match response.result {
                     Reply::Text(chunk) => {
@@ -470,6 +474,27 @@ impl Session {
         (result != 0).then(|| (info.PeakProcessMemoryUsed as u64).div_ceil(1024 * 1024))
     }
 
+    fn poll_reply(&mut self) -> io::Result<Option<Response>> {
+        available::<Response>(&mut self.pipe).map_err(|error| {
+            if error.kind() != io::ErrorKind::BrokenPipe {
+                return error;
+            }
+            let exit = self
+                ._worker
+                .0
+                .try_wait()
+                .ok()
+                .flatten()
+                .map(|status| format!("; {status}"))
+                .unwrap_or_default();
+            let memory = self
+                .peak_commit_mib()
+                .map(|mib| format!("; peak worker commit {mib} MiB"))
+                .unwrap_or_default();
+            io::Error::new(error.kind(), format!("{error}{exit}{memory}"))
+        })
+    }
+
     fn send(&mut self, command: protocol::Command) -> io::Result<u64> {
         let id = self.next_id;
         self.next_id = id
@@ -493,7 +518,7 @@ impl Session {
     fn wait_reply(&mut self, id: u64, timeout: Duration) -> io::Result<Reply> {
         let deadline = Instant::now() + timeout;
         loop {
-            if let Some(reply) = available::<Response>(&mut self.pipe)? {
+            if let Some(reply) = self.poll_reply()? {
                 protocol::validate_identity(reply.version, reply.id, id)?;
                 return Ok(reply.result);
             }
@@ -664,7 +689,7 @@ fn load_model(load: Load) -> anyhow::Result<(Model, Option<crate::gpu::MemoryGua
             let guard = crate::gpu::MemoryGuard::new(
                 &adapter_id,
                 memory_bytes,
-                crate::catalog::estimated_memory(load.context)?,
+                crate::catalog::estimated_gpu_memory(load.context)?,
             )?;
             (crate::gpu::open_cuda(&adapter_id)?, Some(guard))
         }

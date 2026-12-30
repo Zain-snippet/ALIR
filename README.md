@@ -17,7 +17,7 @@ The V1 design centers on a desktop workspace with six panels:
 
 ## Using a local model
 
-1. Open **Resource Control**, enable CPU inference and model memory, then apply. The defaults allow one inference thread and up to 1,536 MiB of worker commit, with 384 MiB reserved for the system.
+1. Open **Resource Control**, enable CPU inference and model memory, then apply. The defaults allow one inference thread and up to 2,560 MiB of worker commit, with 384 MiB reserved for the system.
 2. Open **Model Library**, confirm the path to `Qwen3-0.6B-Q4_K_M.gguf`, and select **Load model**. ALIR checks the file’s SHA-256 and available RAM before inference. The default context is 768 tokens.
 3. Open **Chat Workspace** to send a prompt, or **Monitoring** to run a local benchmark.
 4. Use **Stop** during generation. If the worker stops unexpectedly, return to the model library and reload it manually.

@@ -8,6 +8,32 @@ The CPU path uses Candle 0.11.1. The Windows worker runs as the current unelevat
 
 The CPU build covers this PC's Intel Core i5-7200U, 12 GB installed RAM, Windows 10 build 19045, and Intel HD Graphics 620. The available GPU has no Candle CUDA path. The optional Windows CUDA build uses exact DXGI LUID matching and a dedicated-memory preflight plus runtime monitoring. The model uses a single explicitly permitted device. Windows 11, CUDA execution, multiple physical adapters, and clean-install acceptance require separate validation. Intel and AMD GPU inference, layer splitting, GPU compute-rate enforcement, and temperature providers remain unsupported. [Candle quantized Qwen3 API](https://docs.rs/candle-transformers/0.11.1/candle_transformers/models/quantized_qwen3/struct.ModelWeights.html) · [CUDA Device Management](https://docs.nvidia.com/cuda/cuda-driver-api/cuda_driver_api/group__CUDA__DEVICE.html)
 
+### Desktop and dependency checks
+
+| Check | Result |
+| --- | --- |
+| `npm run check`, `npm run build` | Passed, with zero Svelte typecheck errors or warnings. |
+| Local Windows GNU desktop build | Passed. MinGW emitted the existing multiple-manifest resource warning. |
+| Local desktop tests | Passed settings persistence and offline download rejection before the app creates a model directory. |
+| Hosted Windows MSVC checks | Passed runtime unit tests, the CUDA routing typecheck with the SDK-independent bindings, and the desktop and worker build. This was not a CUDA kernel build or a GPU execution test. [Windows CI](https://github.com/Zain-snippet/ALIR/actions/runs/52696506489) |
+| Dependency audits | npm and RustSec reported zero known vulnerabilities. RustSec flagged the transitive `paste 1.0.15` macro crate as unmaintained. [RustSec advisory](https://rustsec.org/advisories/RUSTSEC-2024-0436.html) |
+
+### CPU engine measurements
+
+The local Candle worker loaded the verified GGUF in 13.3 seconds under a 2,304 MiB Windows process commit cap. It returned `2 + 2 = 4.`, refused a request that exceeded the 768-token context, cancelled an active response, and accepted another request in the same worker. The 32-token warm benchmark recorded 971 ms to first token, 5.53 tokens/s during decode, and 2,253 MiB peak worker commit with two inference threads. The initial 1,536 MiB test lost the worker during load. The revised defaults use a 2,560 MiB cap and reserve 384 MiB for the system. The preflight uses a conservative 2,432 MiB estimate at the default context.
+
+The official Windows mistral.rs 0.9.5 CPU artifact matched the SHA-256 published in its release metadata. Its offline benchmark loaded the existing GGUF with a 768-token context limit. One measured pass produced 6.53 seconds to first token for 24 synthetic input tokens and 3.4 tokens/s for a 16-token decode at context depth 24. This was a smoke measurement on a workstation that was also compiling. It does not establish a like-for-like throughput ranking for the two engines. [mistral.rs benchmark options](https://docs.mistralrs.dev/reference/cli/bench/)
+
+### Follow-up hardware matrix
+
+| Setup | Verify on the device |
+| --- | --- |
+| Windows 11 x64 clean install | Run setup without network access on a clean test image, then load a verified local GGUF and restart the desktop. |
+| NVIDIA plus Intel or AMD graphics | Select the NVIDIA adapter with only that GPU and RAM permitted. Confirm its Windows identity matches the CUDA device. The integrated or unsupported adapter must be refused for inference and must remain visible in diagnostics. |
+| Two NVIDIA adapters | Allow A and deny B, then reverse the permissions and reload. Confirm placement and local committed memory independently on each adapter. An absent, disabled, ambiguous, or linked-node identity must fail before inference starts. |
+| CUDA memory pressure | Set a budget below the fit estimate, then test a legitimate runtime budget reduction. Check that the worker refuses the first load and stops the second request without silently changing devices. |
+| Sensors and recovery | Test an unavailable sensor, an interrupted worker, and simulated low available RAM. Check Eco caps, cancellation, explicit stopped status, and manual reload after recovery. |
+
 ## Previous foundation checkpoint
 
 ## Scope

@@ -437,10 +437,11 @@ fn plan_load(
                 );
             }
             let gpu_budget = (u64::from(permission.budget_mib) * MIB).min(adapter.dedicated_bytes);
-            if needed > gpu_budget {
+            let gpu_needed = catalog::estimated_gpu_memory(context).map_err(string)?;
+            if gpu_needed > gpu_budget {
                 return Err(format!(
                     "The model needs an estimated {} MiB of dedicated GPU memory for this context",
-                    needed.div_ceil(MIB)
+                    gpu_needed.div_ceil(MIB)
                 ));
             }
             if !resources.ram.allowed {
@@ -577,4 +578,53 @@ fn run_once(
 
 fn string(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use alir_runtime::hardware::{Memory, Reading, SensorConfidence};
+
+    #[test]
+    fn pressure_stops_inference_and_requires_recovery_dwell() {
+        let runtime = Inference::open(Path::new("alir-test-unused-directory"));
+        runtime.0.pressure.lock().unwrap().reserve_bytes = 256 * MIB;
+        let missing = Reading {
+            confidence: SensorConfidence::Unavailable,
+            value: None,
+            timestamp_ms: None,
+        };
+        let mut sample = TelemetrySample {
+            timestamp_ms: 1,
+            cpu_percent: missing.clone(),
+            memory: Reading {
+                confidence: SensorConfidence::Valid,
+                value: Some(Memory {
+                    total_bytes: 4096 * MIB,
+                    available_bytes: 200 * MIB,
+                }),
+                timestamp_ms: Some(1),
+            },
+            cpu_temperature_c: missing,
+        };
+        runtime.observe(&sample);
+        assert!(runtime.0.view.lock().unwrap().safety == Safety::Normal);
+        runtime.observe(&sample);
+        assert!(runtime.0.view.lock().unwrap().safety == Safety::Throttled);
+        for _ in 0..2 {
+            runtime.observe(&sample);
+        }
+        assert!(runtime.0.view.lock().unwrap().safety == Safety::Stopped);
+        assert!(runtime.0.cancel.load(Ordering::Acquire));
+        sample.memory.value.as_mut().unwrap().available_bytes = 512 * MIB;
+        for _ in 0..4 {
+            runtime.observe(&sample);
+        }
+        assert!(runtime.0.view.lock().unwrap().safety == Safety::Recovering);
+        for _ in 0..4 {
+            runtime.observe(&sample);
+        }
+        assert!(runtime.0.view.lock().unwrap().safety == Safety::Normal);
+        assert!(runtime.0.protective_stop.load(Ordering::Acquire));
+    }
 }

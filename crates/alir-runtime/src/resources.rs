@@ -49,7 +49,7 @@ impl Default for ResourcePermissions {
             },
             ram: RamPermission {
                 allowed: false,
-                budget_mib: 1536,
+                budget_mib: 2560,
                 reserve_mib: 384,
             },
             gpus: Vec::new(),
@@ -117,7 +117,7 @@ mod tests {
         permissions.ram.allowed = true;
         assert_eq!(
             permissions.cpu_limits(8, 4096 * MIB).unwrap().memory_bytes,
-            1536 * MIB
+            2560 * MIB
         );
     }
 
