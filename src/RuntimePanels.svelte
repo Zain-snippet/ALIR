@@ -63,13 +63,13 @@
     }
   }
 
-  async function command(name: string, args?: Record<string, unknown>, finished?: (value: unknown) => void) {
+  async function command(name: string, args?: Record<string, unknown>, finished?: (value: unknown) => void | Promise<void>) {
     if (commandBusy) return;
     commandBusy = true;
     error = '';
     try {
       const value = await invoke(name, args);
-      finished?.(value);
+      await finished?.(value);
       runtime = await getRuntime();
     } catch (failure) {
       error = String(failure);
@@ -77,6 +77,14 @@
     } finally {
       commandBusy = false;
     }
+  }
+
+  async function selectModel(id: string) {
+    target = '';
+    splitAdapters = [];
+    consent = false;
+    removeConsent = false;
+    await refreshLibrary(true, id);
   }
 
   async function options(profile: Profile, offline: boolean) {
@@ -334,15 +342,22 @@
 
 {#if page === 'models'}
   <h1>Model Library</h1>
+  <div class="actions">
+    <button disabled={commandBusy || chatBusy} onclick={() => {
+      void command('import_local_model', undefined, async (id) => {
+        if (typeof id === 'string') await selectModel(id);
+      });
+    }}>Add local model</button>
+  </div>
+  <p class="muted">Choose a single Qwen2 or dense Qwen3 text model in GGUF format. The file stays where it is.</p>
   {#if catalog}
+    {#if catalog.importsError}<p role="alert">{catalog.importsError}</p>{/if}
     <section aria-label="Model">
-      <label>Catalog model
+      <label>Model
         <select value={catalog.entry.id} disabled={commandBusy || chatBusy}
           onchange={(event) => {
             const id = event.currentTarget.value;
-            target = '';
-            splitAdapters = [];
-            void refreshLibrary(true, id).catch((failure) => { error = String(failure); });
+            void selectModel(id).catch((failure) => { error = String(failure); });
           }}>
           {#each catalog.choices as choice (choice.id)}
             <option value={choice.id}>{choice.name}</option>
@@ -351,15 +366,15 @@
       </label>
       <h2>{catalog.entry.name}</h2>
       <p>{catalog.entry.architecture} · {catalog.entry.quantization} · {Math.round(catalog.entry.modelBytes / 1024 ** 2)} MiB on disk</p>
-      <p class="muted">Catalog v{catalog.catalogVersion} · SHA-256 is checked before load.</p>
+      <p class="muted">{catalog.imported ? 'Imported from this PC' : `Catalog v${catalog.catalogVersion}`} · SHA-256 is checked before load.</p>
       <form onsubmit={(event) => {
         event.preventDefault();
         const adapterIds = target === 'split' ? $state.snapshot(splitAdapters) : target ? [target] : [];
         void command('load_local_model', { path, context, adapterIds, modelId: catalog?.entry.id });
       }}>
-        <label>Model file <input bind:value={path} required placeholder="Full path to the GGUF file" /></label>
+        <label>Model file <input bind:value={path} readonly={catalog.imported} required placeholder="Full path to the GGUF file" /></label>
         <div class="actions">
-          <label>Context tokens <input type="number" required min="256" max="4096" step="1" bind:value={context} /></label>
+          <label>Context tokens <input type="number" required min="256" max={catalog.maxContext} step="1" bind:value={context} /></label>
           <label>Device
             <select bind:value={target}>
               <option value="">CPU</option>
@@ -400,6 +415,13 @@
         </div>
       </form>
     </section>
+    {#if catalog.imported}
+      <div class="actions">
+        <button class="secondary" disabled={commandBusy || chatBusy} onclick={() => {
+          void command('forget_local_model', { id: catalog?.entry.id }, () => selectModel('qwen3-0.6b-q4-k-m'));
+        }}>Remove from library</button>
+      </div>
+    {:else}
     <section aria-label="Downloads">
       <h2>Managed model copy</h2>
       <label class="toggle"><input type="checkbox" checked={runtime?.offline ?? true} onchange={(event) => { void options(runtime?.profile ?? 'balanced', event.currentTarget.checked); }} /> Offline mode</label>
@@ -424,6 +446,7 @@
         {/if}
       </div>
     </section>
+    {/if}
   {/if}
 {/if}
 

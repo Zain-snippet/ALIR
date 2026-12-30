@@ -9,6 +9,7 @@ pub mod gpu_plan;
 pub mod hardware;
 #[cfg(feature = "worker")]
 mod layered_qwen3;
+pub mod local_gguf;
 pub mod protocol;
 pub mod resources;
 #[cfg(windows)]

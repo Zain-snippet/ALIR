@@ -26,6 +26,7 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
         Path::new(env!("CARGO_BIN_EXE_alir-worker")),
         Load {
             model_id: DEFAULT_MODEL.into(),
+            local_model: None,
             path,
             context: DEFAULT_CONTEXT,
             threads: logical.min(2) as u32,
@@ -142,6 +143,57 @@ fn qwen_model_streams_rejects_overflow_and_can_be_cancelled() {
 }
 
 #[test]
+#[ignore = "requires a compatible local Qwen GGUF and an unelevated Windows terminal"]
+fn imported_gguf_loads_and_generates_over_the_worker_pipe() {
+    let path =
+        std::path::PathBuf::from(std::env::var_os("ALIR_TEST_MODEL").expect("ALIR_TEST_MODEL"));
+    let entry = alir_runtime::local_gguf::inspect(&path).unwrap();
+    let context = DEFAULT_CONTEXT.min(entry.max_context());
+    let budget = std::env::var("ALIR_TEST_RAM_MIB")
+        .ok()
+        .and_then(|text| text.parse().ok())
+        .unwrap_or(2560)
+        * 1024
+        * 1024;
+    assert!(entry.estimated_ram(context).unwrap() <= budget);
+    assert!(entry.id.starts_with("local-") && !entry.split_supported);
+    let (mut session, _) = Session::load(
+        Path::new(env!("CARGO_BIN_EXE_alir-worker")),
+        Load {
+            model_id: entry.id.clone(),
+            local_model: Some(entry),
+            path,
+            context,
+            threads: std::thread::available_parallelism().unwrap().get().min(2) as u32,
+            device: Placement::Cpu,
+        },
+        budget,
+    )
+    .unwrap();
+    let mut reply = String::new();
+    session
+        .generate(
+            Generate {
+                messages: vec![Message {
+                    role: Role::User,
+                    content: "What is 2 + 2? Answer with a single digit.".into(),
+                }],
+                max_tokens: 32,
+                greedy: true,
+                compact: true,
+            },
+            &AtomicBool::new(false),
+            |text| {
+                reply.push_str(&text);
+                true
+            },
+        )
+        .unwrap();
+    assert!(reply.contains('4'), "{reply:?}");
+    println!("imported model reply: {reply}");
+}
+
+#[test]
 #[ignore = "requires the local Qwen3 GGUF to compare full and split forward passes"]
 fn two_layer_stages_match_single_backend_on_cpu() {
     use alir_runtime::{
@@ -205,6 +257,7 @@ fn two_nvidia_adapters_run_the_same_model() {
         Path::new(env!("CARGO_BIN_EXE_alir-worker")),
         Load {
             model_id: DEFAULT_MODEL.into(),
+            local_model: None,
             path,
             context: DEFAULT_CONTEXT,
             threads: 1,

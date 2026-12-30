@@ -20,7 +20,7 @@ pub struct Catalog {
     pub models: Vec<ModelEntry>,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ModelEntry {
     pub id: String,
@@ -34,6 +34,16 @@ pub struct ModelEntry {
     pub embedding_length: u64,
     pub layers: usize,
     pub split_supported: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local: Option<LocalGeometry>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct LocalGeometry {
+    pub vocab: u64,
+    pub kv_width: u64,
+    pub max_context: usize,
 }
 
 pub fn catalog() -> &'static Catalog {
@@ -64,18 +74,27 @@ pub fn open_verified(path: &Path, entry: &ModelEntry) -> Result<File> {
         entry.name,
         entry.quantization
     );
-    let mut sha = Sha256::new();
-    std::io::copy(&mut (&mut file).take(entry.model_bytes + 1), &mut sha)?;
     ensure!(
-        format!("{:x}", sha.finalize()) == entry.sha256,
-        "Model SHA-256 does not match the trusted catalog"
+        fingerprint(&mut file, entry.model_bytes)? == entry.sha256,
+        "Model SHA-256 changed. Choose the matching file or import the replacement."
     );
-    file.rewind()?;
     Ok(file)
 }
 
+pub(crate) fn fingerprint(file: &mut File, bytes: u64) -> Result<String> {
+    file.rewind()?;
+    let mut sha = Sha256::new();
+    let hashed = std::io::copy(&mut (&mut *file).take(bytes), &mut sha)?;
+    ensure!(
+        hashed == bytes && file.metadata()?.len() == bytes,
+        "Model file changed while reading it"
+    );
+    file.rewind()?;
+    Ok(format!("{:x}", sha.finalize()))
+}
+
 #[cfg(windows)]
-fn open_read_only(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_read_only(path: &Path) -> std::io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
     std::fs::OpenOptions::new()
@@ -85,7 +104,7 @@ fn open_read_only(path: &Path) -> std::io::Result<File> {
 }
 
 #[cfg(not(windows))]
-fn open_read_only(path: &Path) -> std::io::Result<File> {
+pub(crate) fn open_read_only(path: &Path) -> std::io::Result<File> {
     File::open(path)
 }
 
@@ -94,6 +113,12 @@ pub fn estimated_memory(context: usize) -> Result<u64> {
 }
 
 impl ModelEntry {
+    pub fn max_context(&self) -> usize {
+        self.local
+            .as_ref()
+            .map_or(MAX_CONTEXT, |local| local.max_context.min(MAX_CONTEXT))
+    }
+
     pub fn estimated_ram(&self, context: usize) -> Result<u64> {
         // Qwen's native CPU load and prefill exceeded the disk-weight estimate.
         // This allowance includes Candle's temporary tensor and backend allocations.
@@ -109,9 +134,27 @@ impl ModelEntry {
 
     fn estimated_tensor_memory(&self, context: usize, workspace: u64) -> Result<u64> {
         validate_context(context)?;
-        let embedding = 151_936 * self.embedding_length * 4;
-        let kv = (context as u64) * self.layers as u64 * 8 * 128 * 2 * 4;
-        Ok(self.model_bytes + embedding + kv + workspace)
+        ensure!(
+            context <= self.max_context(),
+            "This model supports at most {} context tokens in ALIR",
+            self.max_context()
+        );
+        let (vocab, kv_width) = self
+            .local
+            .as_ref()
+            .map_or((151_936, 8 * 128), |local| (local.vocab, local.kv_width));
+        let embedding = vocab
+            .saturating_mul(self.embedding_length)
+            .saturating_mul(4);
+        let kv = (context as u64)
+            .saturating_mul(self.layers as u64)
+            .saturating_mul(kv_width)
+            .saturating_mul(8);
+        Ok(self
+            .model_bytes
+            .saturating_add(embedding)
+            .saturating_add(kv)
+            .saturating_add(workspace))
     }
 }
 

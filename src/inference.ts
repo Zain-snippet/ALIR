@@ -36,8 +36,11 @@ export type Library = {
   localPath: string;
   managedModel: boolean;
   defaultContext: number;
+  maxContext: number;
   estimatedRamMib: number;
   cudaBuilt: boolean;
+  imported: boolean;
+  importsError: string | null;
 };
 
 export function getRuntime(): Promise<Runtime> {

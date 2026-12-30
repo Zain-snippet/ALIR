@@ -1,5 +1,11 @@
 # ALIR V1 build report
 
+## ALIR 0.2.1 local model import
+
+Model Library can register an existing single-file GGUF through a native Windows picker. The import reads a bounded metadata header, checks the architecture and tokenizer family, and records model dimensions, path, and SHA-256 in the per-user model library. Hashing runs on a background thread. The worker checks the stored fingerprint on the handle it uses to load the model. **Remove from library** removes only the saved reference. The 0.2.1 portable executable has a separate folder and uses the same chat and settings directory as 0.2.0.
+
+The supported import paths are text-only Qwen2 and dense Qwen3 GGUF with a compatible embedded tokenizer and Candle-supported tensor types. Imported models inherit the RAM cap, device permissions, per-model context limit, and the one-loaded-model policy. CUDA layer splitting still uses the built-in 0.6B model. Safetensors, model shards, and additional GGUF architectures need their own loaders or compatibility work.
+
 ## ALIR 0.2.0
 
 The 0.2.0 portable build stages separately from 0.1.0 and uses its own Windows app-data directory. Each chat is stored in a separate `chats/<id>.jsonl` file with a versioned header and a transcript. Startup reads headers. Opening a chat reads its transcript. Changes use the same atomic file replacement as the existing preferences. Attachments are stored as text within the corresponding transcript and are never sent to a cloud service.

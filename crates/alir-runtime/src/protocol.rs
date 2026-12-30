@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::io::{self, Read, Write};
 use std::path::PathBuf;
 
-pub const VERSION: u16 = 3;
+pub const VERSION: u16 = 4;
 pub const MAX_FRAME: usize = 64 * 1024;
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -27,6 +27,8 @@ pub enum Command {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Load {
     pub model_id: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub local_model: Option<crate::catalog::ModelEntry>,
     pub path: PathBuf,
     pub context: usize,
     pub threads: u32,

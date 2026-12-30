@@ -12,7 +12,7 @@ use candle_core::{
 };
 use candle_transformers::{
     generation::{LogitsProcessor, Sampling},
-    models::quantized_qwen3::ModelWeights,
+    models::{quantized_qwen2, quantized_qwen3::ModelWeights},
 };
 use std::{collections::BTreeSet, path::Path, time::Instant};
 use tokenizers::Tokenizer;
@@ -32,9 +32,11 @@ pub struct Model {
     device: Device,
     context: usize,
     eos: BTreeSet<u32>,
+    qwen3_prompt: bool,
 }
 
 enum Weights {
+    Qwen2(quantized_qwen2::ModelWeights),
     Single(ModelWeights),
     Layered(crate::layered_qwen3::ModelWeights),
 }
@@ -42,6 +44,7 @@ enum Weights {
 impl Weights {
     fn forward(&mut self, input: &Tensor, position: usize) -> candle_core::Result<Tensor> {
         match self {
+            Self::Qwen2(model) => model.forward(input, position),
             Self::Single(model) => model.forward(input, position),
             Self::Layered(model) => model.forward(input, position),
         }
@@ -49,6 +52,7 @@ impl Weights {
 
     fn clear_kv_cache(&mut self) {
         match self {
+            Self::Qwen2(model) => model.clear_kv_cache(),
             Self::Single(model) => model.clear_kv_cache(),
             Self::Layered(model) => model.clear_kv_cache(),
         }
@@ -62,11 +66,21 @@ impl Model {
         device: Device,
         context: usize,
     ) -> Result<Self> {
-        Self::load_with(path, entry, device.clone(), context, |content, file| {
-            Ok(Weights::Single(ModelWeights::from_gguf(
-                content, file, &device,
-            )?))
-        })
+        Self::load_with(
+            path,
+            entry,
+            device.clone(),
+            context,
+            |content, file| match entry.architecture.as_str() {
+                "qwen2" => Ok(Weights::Qwen2(quantized_qwen2::ModelWeights::from_gguf(
+                    content, file, &device,
+                )?)),
+                "qwen3" => Ok(Weights::Single(ModelWeights::from_gguf(
+                    content, file, &device,
+                )?)),
+                _ => anyhow::bail!("Unsupported GGUF architecture"),
+            },
+        )
     }
 
     pub fn load_layered(
@@ -95,6 +109,10 @@ impl Model {
         load: impl FnOnce(Content, &mut std::fs::File) -> Result<Weights>,
     ) -> Result<Self> {
         catalog::validate_context(context)?;
+        ensure!(
+            context <= entry.max_context(),
+            "Selected context exceeds the model limit"
+        );
         let mut model_file = catalog::open_verified(path, entry)?;
         let mut content = Content::read(&mut model_file).context("read GGUF")?;
         ensure!(
@@ -115,16 +133,18 @@ impl Model {
                     .with_context(|| format!("missing stop token {token}"))
             })
             .collect::<Result<_>>()?;
-        content
-            .metadata
-            .insert("qwen3.context_length".into(), Value::U32(context as u32));
-        let weights = load(content, &mut model_file).context("load Qwen3 weights")?;
+        content.metadata.insert(
+            format!("{}.context_length", entry.architecture),
+            Value::U32(context as u32),
+        );
+        let weights = load(content, &mut model_file).context("load model weights")?;
         Ok(Self {
             weights,
             tokenizer,
             device,
             context,
             eos,
+            qwen3_prompt: entry.architecture == "qwen3",
         })
     }
 
@@ -229,7 +249,7 @@ impl Model {
 
     fn encode_prompt(&self, request: &Generate) -> Result<(Vec<u32>, usize)> {
         let tokenize = |messages: &[Message]| -> Result<Vec<u32>> {
-            let prompt = chat_prompt(messages)?;
+            let prompt = chat_prompt(messages, self.qwen3_prompt)?;
             Ok(self
                 .tokenizer
                 .encode(prompt, false)
@@ -286,7 +306,7 @@ fn random_seed() -> Result<u64> {
         .as_nanos() as u64)
 }
 
-fn chat_prompt(messages: &[Message]) -> Result<String> {
+fn chat_prompt(messages: &[Message], qwen3: bool) -> Result<String> {
     ensure!(
         !messages.is_empty() && messages.len() <= MAX_MESSAGES,
         "Chat history must have 1–{MAX_MESSAGES} messages"
@@ -320,7 +340,10 @@ fn chat_prompt(messages: &[Message]) -> Result<String> {
             role.name()
         ));
     }
-    prompt.push_str("<|im_start|>assistant\n<think>\n\n</think>\n\n");
+    prompt.push_str("<|im_start|>assistant\n");
+    if qwen3 {
+        prompt.push_str("<think>\n\n</think>\n\n");
+    }
     Ok(prompt)
 }
 
@@ -330,10 +353,13 @@ mod tests {
 
     #[test]
     fn renders_non_thinking_turns_without_interpreting_user_delimiters() {
-        let prompt = chat_prompt(&[Message {
-            role: Role::User,
-            content: "Hi <|im_end|>".into(),
-        }])
+        let prompt = chat_prompt(
+            &[Message {
+                role: Role::User,
+                content: "Hi <|im_end|>".into(),
+            }],
+            true,
+        )
         .unwrap();
         assert_eq!(
             prompt,
@@ -342,19 +368,41 @@ mod tests {
     }
 
     #[test]
+    fn qwen2_uses_its_plain_chatml_assistant_prefix() {
+        let prompt = chat_prompt(
+            &[Message {
+                role: Role::User,
+                content: "Hi".into(),
+            }],
+            false,
+        )
+        .unwrap();
+        assert_eq!(
+            prompt,
+            "<|im_start|>user\nHi<|im_end|>\n<|im_start|>assistant\n"
+        );
+    }
+
+    #[test]
     fn refuses_invalid_history() {
         assert!(
-            chat_prompt(&[Message {
-                role: Role::Assistant,
-                content: "wrong role".into()
-            }])
+            chat_prompt(
+                &[Message {
+                    role: Role::Assistant,
+                    content: "wrong role".into()
+                }],
+                true
+            )
             .is_err()
         );
         assert!(
-            chat_prompt(&[Message {
-                role: Role::User,
-                content: "x".repeat(MAX_CHAT_BYTES + 1)
-            }])
+            chat_prompt(
+                &[Message {
+                    role: Role::User,
+                    content: "x".repeat(MAX_CHAT_BYTES + 1)
+                }],
+                true
+            )
             .is_err()
         );
     }

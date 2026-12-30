@@ -673,7 +673,18 @@ fn load_model(
     load: Load,
 ) -> anyhow::Result<((Model, Vec<crate::gpu::MemoryGuard>), Vec<GpuStage>)> {
     use anyhow::Context;
-    let entry = crate::catalog::model(&load.model_id)?;
+    let entry = if let Some(local) = load.local_model.as_ref() {
+        anyhow::ensure!(
+            local.id == load.model_id
+                && local.id == format!("local-{}", local.sha256)
+                && local.local.is_some()
+                && !local.split_supported,
+            "Invalid imported model descriptor"
+        );
+        local
+    } else {
+        crate::catalog::model(&load.model_id)?
+    };
     let available_threads = thread::available_parallelism()?.get();
     anyhow::ensure!(
         load.threads >= 1 && load.threads as usize <= available_threads,

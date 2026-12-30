@@ -11,6 +11,8 @@ mod inference;
 #[cfg(windows)]
 mod model_files;
 #[cfg(windows)]
+mod model_import;
+#[cfg(windows)]
 mod resources;
 
 #[tauri::command]
@@ -56,6 +58,8 @@ fn main() {
             inference::benchmark_model,
             model_files::download_catalog_model,
             model_files::remove_catalog_model,
+            model_import::import_local_model,
+            model_import::forget_local_model,
         ]);
     #[cfg(not(windows))]
     let builder = builder.invoke_handler(tauri::generate_handler![probe_worker]);

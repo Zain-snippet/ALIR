@@ -1,6 +1,6 @@
 # ALIR — Adaptive Local AI Runtime
 
-ALIR runs cataloged Qwen3 GGUF models locally in an isolated Windows worker. The desktop offers hardware diagnostics, explicit resource permissions, a model library, streamed chat, monitoring, and a local benchmark.
+ALIR runs compatible Qwen2 and Qwen3 GGUF models locally in an isolated Windows worker. The desktop offers hardware diagnostics, explicit resource permissions, a model library, streamed chat, monitoring, and a local benchmark.
 
 ## Desktop panels
 
@@ -24,6 +24,12 @@ The V1 design centers on a desktop workspace with six panels:
 
 Offline mode starts enabled. The worker reads its tokenizer from the verified GGUF. The model file stays outside the repository and the installer.
 
+### Add your own model
+
+Open **Model Library → Add local model** and choose a single Qwen2 or dense Qwen3 text-model GGUF. Select the new entry, choose a context and device, then select **Load model**. ALIR remembers the original file location and verifies its SHA-256 each time it loads. If you move or replace the file, add it again. **Remove from library** removes only the saved entry.
+
+The import uses the model's embedded tokenizer and dimensions. The current engine supports compatible Qwen2 and dense Qwen3 GGUFs. Other architectures, split GGUF files, and formats such as Safetensors require additional loaders. Multi-GPU sharding is available through the built-in 0.6B entry.
+
 ## Chats, attachments, and context
 
 **Chat Workspace** saves each session in a separate file in the application's local `chats` directory. Start, reopen, rename, or delete a chat from the workspace. Model changes preserve those transcripts. The worker sends the latest message and as many recent complete turns as fit. Older turns stay visible in the chat, and the app reports when it leaves them out of a request.
@@ -46,7 +52,7 @@ npm run check
 .\scripts\Deploy-Local.ps1 -Build
 ```
 
-The script stages `ALIR-0.2.0.exe` and its optimized worker together in `../ALIR-App-0.2.0`. Version 0.2 uses its own settings and chat storage. ALIR can discover a model in a sibling `Models` folder, with one subfolder named after each GGUF file. You can also set `ALIR_MODEL_FILE` for the 0.6B model or enter a model path in the desktop.
+The script stages `ALIR-0.2.1.exe` and its optimized worker together in `../ALIR-App-0.2.1`. Version 0.2.1 uses the settings and chat storage from 0.2.0. ALIR can discover a catalog model in a sibling `Models` folder, with one subfolder named after each GGUF file. You can also set `ALIR_MODEL_FILE` for the 0.6B model or enter its path in the desktop.
 
 The CPU build enumerates and displays all Windows adapters. The optional CUDA build can assign contiguous blocks of the 0.6B model to multiple explicitly permitted NVIDIA adapters. Weights and caches stay on their assigned device, and activations pass between stages. CUDA execution across physical adapters requires hardware verification. [Build report](docs/BUILD_REPORT.md)
 

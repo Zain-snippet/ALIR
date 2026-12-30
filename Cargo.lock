@@ -39,7 +39,7 @@ dependencies = [
 
 [[package]]
 name = "alir-desktop"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "alir-runtime",
  "getrandom 0.3.4",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "alir-runtime"
-version = "0.2.0"
+version = "0.2.1"
 dependencies = [
  "anyhow",
  "candle-core",

@@ -96,6 +96,7 @@ pub struct Core {
     protective_stop: AtomicBool,
     pub(crate) offline: AtomicBool,
     pub(crate) download: Mutex<()>,
+    pub(crate) model_imports: Mutex<()>,
     pub(crate) data_dir: PathBuf,
 }
 
@@ -132,6 +133,7 @@ impl Inference {
             protective_stop: AtomicBool::new(false),
             offline: AtomicBool::new(offline),
             download: Mutex::new(()),
+            model_imports: Mutex::new(()),
             data_dir: data_dir.to_path_buf(),
         }))
     }
@@ -240,13 +242,16 @@ fn clear_model(state: &mut RuntimeView, worker: WorkerStatus) {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelView {
-    entry: &'static ModelEntry,
+    entry: ModelEntry,
     catalog_version: u16,
     local_path: String,
     managed_model: bool,
     default_context: usize,
+    max_context: usize,
     estimated_ram_mib: u64,
     cuda_built: bool,
+    imported: bool,
+    imports_error: Option<String>,
     choices: Vec<ModelChoice>,
 }
 
@@ -257,29 +262,52 @@ struct ModelChoice {
 }
 
 #[tauri::command]
-pub fn model_library(
+pub async fn model_library(
     inference: State<'_, Inference>,
     model_id: Option<String>,
 ) -> Result<ModelView, String> {
-    let entry =
-        catalog::model(model_id.as_deref().unwrap_or(catalog::DEFAULT_MODEL)).map_err(string)?;
-    let managed = crate::model_files::managed_path(&inference.0, entry);
-    let managed_model = managed.is_file();
-    let path = std::env::var_os("ALIR_MODEL_FILE")
-        .map(PathBuf::from)
-        .filter(|path| entry.id == catalog::DEFAULT_MODEL && path.is_file())
-        .or_else(|| managed_model.then_some(managed))
-        .or_else(|| {
-            let filename = &entry.file_name;
-            let folder = Path::new(filename).file_stem()?;
-            let cwd = std::env::current_dir().ok()?;
-            let executable = std::env::current_exe().ok()?;
-            let installed = executable.parent()?.join("../Models");
-            [installed, cwd.join("Models"), cwd.join("../Models")]
-                .into_iter()
-                .map(|dir| dir.join(folder).join(filename))
-                .find(|path| path.is_file())
-        });
+    let core = inference.0.clone();
+    tauri::async_runtime::spawn_blocking(move || library(&core, model_id.as_deref()))
+        .await
+        .map_err(string)?
+}
+
+fn library(core: &Core, id: Option<&str>) -> Result<ModelView, String> {
+    let id = id.unwrap_or(catalog::DEFAULT_MODEL);
+    let (imported, imports_error) = match crate::model_import::entries(core) {
+        Ok(models) => (models, None),
+        Err(error) => (Vec::new(), Some(error)),
+    };
+    let selected = imported.iter().find(|model| model.entry.id == id);
+    let (entry, path, managed_model) = if let Some(selected) = selected {
+        (selected.entry.clone(), Some(selected.path.clone()), false)
+    } else {
+        let entry = catalog::model(id).map_err(string)?;
+        let managed = crate::model_files::managed_path(core, entry);
+        let managed_model = managed.is_file();
+        let path = std::env::var_os("ALIR_MODEL_FILE")
+            .map(PathBuf::from)
+            .filter(|path| entry.id == catalog::DEFAULT_MODEL && path.is_file())
+            .or_else(|| managed_model.then_some(managed))
+            .or_else(|| {
+                let filename = &entry.file_name;
+                let folder = Path::new(filename).file_stem()?;
+                let cwd = std::env::current_dir().ok()?;
+                let executable = std::env::current_exe().ok()?;
+                let installed = executable.parent()?.join("../Models");
+                [installed, cwd.join("Models"), cwd.join("../Models")]
+                    .into_iter()
+                    .map(|dir| dir.join(folder).join(filename))
+                    .find(|path| path.is_file())
+            });
+        (entry.clone(), path, managed_model)
+    };
+    let max_context = entry.max_context();
+    let default_context = catalog::DEFAULT_CONTEXT.min(max_context);
+    let estimated_ram_mib = entry
+        .estimated_ram(default_context)
+        .map_err(string)?
+        .div_ceil(MIB);
     Ok(ModelView {
         entry,
         catalog_version: catalog::catalog().version,
@@ -287,12 +315,12 @@ pub fn model_library(
             .map(|path| path.to_string_lossy().into_owned())
             .unwrap_or_default(),
         managed_model,
-        default_context: catalog::DEFAULT_CONTEXT,
-        estimated_ram_mib: entry
-            .estimated_ram(catalog::DEFAULT_CONTEXT)
-            .map_err(string)?
-            .div_ceil(MIB),
+        default_context,
+        max_context,
+        estimated_ram_mib,
         cuda_built: cfg!(feature = "cuda"),
+        imported: selected.is_some(),
+        imports_error,
         choices: catalog::catalog()
             .models
             .iter()
@@ -300,6 +328,10 @@ pub fn model_library(
                 id: model.id.clone(),
                 name: format!("{} {}", model.name, model.quantization),
             })
+            .chain(imported.iter().map(|model| ModelChoice {
+                id: model.entry.id.clone(),
+                name: model.entry.name.clone(),
+            }))
             .collect(),
     })
 }
@@ -345,11 +377,19 @@ pub async fn load_local_model(
     adapter_ids: Vec<String>,
 ) -> Result<(), String> {
     let mut report = hardware_report(diagnostics).await?;
-    let entry = catalog::model(&model_id).map_err(string)?;
     let runtime = inference.inner().clone();
     let permissions = resources.shared_permissions();
     tauri::async_runtime::spawn_blocking(move || {
         let mut session = runtime.lock_session()?;
+        let (entry, path) = if model_id.starts_with("local-") {
+            let imported = crate::model_import::entries(&runtime.0)?
+                .into_iter()
+                .find(|model| model.entry.id == model_id)
+                .ok_or("This model is no longer listed. Add its GGUF file again.")?;
+            (imported.entry, imported.path)
+        } else {
+            (catalog::model(&model_id).map_err(string)?.clone(), path)
+        };
         let settings = permissions
             .lock()
             .map_err(|_| "Resource state unavailable")?
@@ -363,7 +403,11 @@ pub async fn load_local_model(
         if !std::fs::metadata(&path)
             .is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.model_bytes)
         {
-            return Err("Choose a matching local GGUF file for this model.".into());
+            return Err(if entry.local.is_some() {
+                "The imported GGUF is missing or has changed. Use Add local model to select it again."
+            } else {
+                "Choose a matching local GGUF file for this model."
+            }.into());
         }
         if session.is_some() {
             runtime.clear_for_policy_change(&mut session)?;
@@ -373,7 +417,7 @@ pub async fn load_local_model(
             &settings,
             &report,
             profile,
-            entry,
+            &entry,
             path,
             context,
             adapter_ids,
@@ -520,6 +564,7 @@ fn plan_load(
     Ok((
         Load {
             model_id: entry.id.clone(),
+            local_model: entry.local.is_some().then(|| entry.clone()),
             path,
             context,
             threads,
