@@ -31,10 +31,12 @@ Candle and mistral.rs were reviewed as CPU candidates. The engine selection gate
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | Passed. |
-| `npm run check` and `npm run build` | The frontend typecheck passed with zero errors or warnings. Vite built the foundation and diagnostics frontend. |
+| `npm run check` and `npm run build` | Passed locally and in CI for the resource settings checkpoint. Local typecheck reported zero errors and zero warnings. |
 | `cargo +stable-x86_64-pc-windows-gnu test -p alir-runtime` | Passed 11 unit tests, two named-pipe integration tests, and a failure-injection program that checks worker exit and timeout. The unit tests include independent CPU/RAM consent, denial of disabled and unknown adapters, and RAM reserve handling. |
+| `cargo +stable-x86_64-pc-windows-gnu build --workspace --offline --locked` | Passed. The local GNU linker warned `.rsrc merge failure: multiple non-default manifests`. |
+| `cargo +stable-x86_64-pc-windows-gnu test --offline --locked -p alir-desktop --bin alir-desktop` | Passed the settings persistence test. The GNU linker emitted the same manifest warning when linking the test binary. |
 | Local MSVC linker probe | Blocked by missing `link.exe` and Windows SDK. |
-| GitHub Actions MSVC workflow | The [foundation build](https://github.com/Zain-snippet/ALIR/actions/runs/52689028882) passed formatting, frontend typecheck and build, protocol unit tests, and the desktop and worker build. |
+| GitHub Actions MSVC workflow | The [foundation build](https://github.com/Zain-snippet/ALIR/actions/runs/52689028882), [diagnostics build](https://github.com/Zain-snippet/ALIR/actions/runs/52689773739), and [resource settings build](https://github.com/Zain-snippet/ALIR/actions/runs/52690486213) passed. The final run built the desktop and worker, passed runtime unit tests, and verified the desktop settings file can be replaced and preserves CPU and RAM settings while discarding session GPU choices. GitHub emitted a Node.js 20 action-runtime deprecation annotation for checkout and setup-node. |
 
 ## Acceptance review
 

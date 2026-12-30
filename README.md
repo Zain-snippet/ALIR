@@ -1,6 +1,6 @@
 # ALIR — Adaptive Local AI Runtime
 
-ALIR is a Windows desktop runtime project for running AI models locally with hardware-aware resource controls. The current development checkpoint lets the Tauri desktop shell verify a connection to the separate Windows worker.
+ALIR is a Windows desktop runtime project for running AI models locally with hardware-aware resource controls. The current development checkpoint includes the Windows worker connection check, live hardware diagnostics, and local resource settings. Model inference and the installer are still pending.
 
 ## Planned V1 panels
 
