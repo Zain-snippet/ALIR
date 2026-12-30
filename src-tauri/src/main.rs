@@ -2,6 +2,8 @@
 
 #[cfg(windows)]
 mod diagnostics;
+#[cfg(windows)]
+mod resources;
 
 #[tauri::command]
 async fn probe_worker() -> Result<(), String> {
@@ -28,6 +30,8 @@ fn main() {
             probe_worker,
             diagnostics::hardware_report,
             diagnostics::telemetry_history,
+            resources::resource_permissions,
+            resources::apply_resource_permissions,
         ]);
     #[cfg(not(windows))]
     let builder = builder.invoke_handler(tauri::generate_handler![probe_worker]);

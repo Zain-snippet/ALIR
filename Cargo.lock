@@ -28,6 +28,9 @@ name = "alir-desktop"
 version = "0.1.0"
 dependencies = [
  "alir-runtime",
+ "getrandom 0.3.4",
+ "serde",
+ "serde_json",
  "tauri",
  "tauri-build",
 ]

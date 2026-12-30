@@ -1,3 +1,4 @@
+use crate::resources::ResourceState;
 use alir_runtime::hardware::{HardwareCapabilityReport, Telemetry, TelemetrySample};
 use std::{
     error::Error,
@@ -16,6 +17,7 @@ pub struct Diagnostics {
 pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let data_dir = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
+    app.manage(ResourceState::open(&data_dir));
     let mut telemetry = Telemetry::default();
     telemetry.sample();
     let telemetry = Arc::new(Mutex::new(telemetry));

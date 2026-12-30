@@ -3,8 +3,10 @@ name: Windows build
 on:
   push:
     branches: [main]
+    paths-ignore: ['docs/**', 'README.md']
   pull_request:
     branches: [main]
+    paths-ignore: ['docs/**', 'README.md']
 
 permissions:
   contents: read
@@ -32,7 +34,9 @@ jobs:
         run: rustup default stable-x86_64-pc-windows-msvc
       - name: Check Rust formatting
         run: cargo fmt --all -- --check
-      - name: Run framed protocol tests
+      - name: Run runtime unit tests
         run: cargo test --locked -p alir-runtime --lib
       - name: Build the desktop and worker
         run: cargo build --locked --workspace
+      - name: Test desktop settings persistence
+        run: cargo test --locked -p alir-desktop --bin alir-desktop

@@ -2,11 +2,12 @@
   import { invoke } from '@tauri-apps/api/core';
   import { onMount } from 'svelte';
   import { gib, readTelemetry, scanHardware, temperature, type HardwareReport, type TelemetrySample } from './hardware';
+  import ResourcePanel from './ResourcePanel.svelte';
 
   let status = $state('Connecting to the worker…');
   let failure = $state(false);
   let checking = $state(false);
-  let page = $state<'dashboard' | 'diagnostics'>('dashboard');
+  let page = $state<'dashboard' | 'diagnostics' | 'resources'>('dashboard');
   let report = $state<HardwareReport>();
   let telemetry = $state<TelemetrySample>();
   let diagnosticsError = $state('');
@@ -77,6 +78,7 @@
     <div class="brand"><span class="mark" aria-hidden="true">A</span> ALIR</div>
     <nav aria-label="Panels">
       <button class={{ active: page === 'dashboard' }} aria-current={page === 'dashboard' ? 'page' : undefined} onclick={() => { page = 'dashboard'; }}>Dashboard</button>
+      <button class={{ active: page === 'resources' }} aria-current={page === 'resources' ? 'page' : undefined} onclick={() => { page = 'resources'; }}>Resource Control</button>
       <button class={{ active: page === 'diagnostics' }} aria-current={page === 'diagnostics' ? 'page' : undefined} onclick={() => { page = 'diagnostics'; }}>About & Diagnostics</button>
     </nav>
   </aside>
@@ -103,6 +105,12 @@
         </section>
       </div>
       {#if telemetryError}<p class="failure" role="status">{telemetryError}</p>{/if}
+    {:else if page === 'resources'}
+      {#if scanning && !report}
+        <p role="status">Scanning hardware…</p>
+      {:else}
+        <ResourcePanel adapters={report?.adapters ?? null} logicalProcessors={report?.logicalProcessors ?? null} />
+      {/if}
     {:else}
       <h1>About & Diagnostics</h1>
       <p class="intro">Windows hardware and sensor availability</p>

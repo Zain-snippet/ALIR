@@ -2,7 +2,7 @@
 
 ## Scope
 
-This checkpoint covers Phase 0 environment discovery, the ticket 001 foundation, and the ticket 002 hardware diagnostics and telemetry foundation. The desktop shell takes its sidebar, dashboard, colors, and panel names from the supplied HTML. The [reference UI](../ui/ALIR%20Interactive%20Desktop%20GUI.html) stays outside the packaged frontend.
+This checkpoint covers Phase 0 environment discovery, the ticket 001 foundation, the ticket 002 hardware diagnostics and telemetry foundation, and the permission-settings portion of ticket 003. The desktop shell takes its sidebar, dashboard, colors, and panel names from the supplied HTML. The [reference UI](../ui/ALIR%20Interactive%20Desktop%20GUI.html) stays outside the packaged frontend.
 
 ## Environment
 
@@ -31,8 +31,8 @@ Candle and mistral.rs were reviewed as CPU candidates. The engine selection gate
 | Check | Result |
 | --- | --- |
 | `cargo fmt --all -- --check` | Passed. |
-| `npm run check` and `npm run build` | Passed for the foundation with zero typecheck errors or warnings. |
-| `cargo +stable-x86_64-pc-windows-gnu test -p alir-runtime` | Passed eight unit tests, two named-pipe integration tests, and a failure-injection program that checks worker exit and timeout. |
+| `npm run check` and `npm run build` | The frontend typecheck passed with zero errors or warnings. Vite built the foundation and diagnostics frontend. |
+| `cargo +stable-x86_64-pc-windows-gnu test -p alir-runtime` | Passed 11 unit tests, two named-pipe integration tests, and a failure-injection program that checks worker exit and timeout. The unit tests include independent CPU/RAM consent, denial of disabled and unknown adapters, and RAM reserve handling. |
 | Local MSVC linker probe | Blocked by missing `link.exe` and Windows SDK. |
 | GitHub Actions MSVC workflow | The [foundation build](https://github.com/Zain-snippet/ALIR/actions/runs/52689028882) passed formatting, frontend typecheck and build, protocol unit tests, and the desktop and worker build. |
 
@@ -43,11 +43,20 @@ Candle and mistral.rs were reviewed as CPU candidates. The engine selection gate
 | Portability | Local and CI build checks cover one configuration each. Clean installation on the Windows 10/11 baseline remains open. |
 | Hardware detection | [Native Windows profiler](../crates/alir-runtime/src/hardware.rs) reads OS build, CPU model and instruction sets, processor count, RAM, app-data volume space, and DXGI adapters. Adapter rows separate dedicated video memory from shared system memory. Driver versions, per-GPU counters, thermal providers, and hardware change event handling remain open. |
 | Model fit and offline/privacy | Tickets 004 and 005 pending. |
-| CPU, RAM, and GPU permissions and budgets | Ticket 003 pending. |
+| CPU, RAM, and GPU permissions and budgets | [Permission policy](../crates/alir-runtime/src/resources.rs) defaults CPU, RAM, and GPUs to denied and evaluates CPU/RAM headroom independently. [Resource Control](../src/ResourcePanel.svelte) applies or resets changes and labels enforcement unsupported. Job Object and backend enforcement remain open. No GPU is selected for inference by this checkpoint. |
 | Adaptive control | Ticket 006 pending. |
 | Reliability | Ticket 001 implements a probe deadline and process cleanup. Inference cancellation, sustained worker sessions, shutdown during generation, and sensor-loss behavior remain open. |
-| Usability | Dashboard and About & Diagnostics show live CPU and RAM and the actual worker probe result. About & Diagnostics adds a hardware rescan and per-adapter inventory. Chat, Model Library, Resource Control, Monitoring, and onboarding remain open. |
+| Usability | Dashboard and About & Diagnostics show live CPU and RAM and the actual worker probe result. About & Diagnostics adds a hardware rescan and per-adapter inventory. Resource Control edits local permissions and budgets. Chat, Model Library, Monitoring, and onboarding remain open. |
 
 The protocol caps message size before allocating and rejects malformed schemas, unknown commands, unsupported versions, and mismatched request IDs. The pipe uses an explicit current-user DACL, rejects remote clients, and checks the peer process on each side. [Microsoft named-pipe security reference](https://learn.microsoft.com/en-us/windows/win32/ipc/named-pipe-security-and-access-rights).
 
 Telemetry keeps up to 60 one-second samples in memory. The platform supplies CPU and RAM counters. Temperature reads as Unavailable because this checkpoint has no thermal provider. A sampling gap marks the preceding CPU/RAM sample stale and resets the CPU-load baseline. The probe worker does not receive the hardware report, and the UI assets have no remote runtime dependency.
+
+CPU and RAM settings persist locally in a versioned settings file written through a same-directory temporary file. GPU decisions are session-scoped because DXGI adapter LUIDs do not provide a stable hardware identity across restarts. Settings validation rejects disabled and unknown devices at the permission gate and does not grant CPU or RAM access as a fallback. The worker can currently process only the connection probe, so permission checks have no inference or allocation side effects.
+
+## Work remaining
+
+- Complete ticket 002 with driver and sensor providers, refresh on Windows hardware and power events, and live per-adapter counters.
+- Complete ticket 003 with runtime enforcement and verify separate adapter permissions and fallback on a multi-adapter host.
+- Implement and validate tickets 004–007. Model catalog, integrity-checked downloads, offline inference, streaming and cancellation, adaptive control, onboarding, installer, and release audit remain open.
+- Run the engine comparison and the Windows hardware and clean-install matrix required by Phase 0 and the release gate.
