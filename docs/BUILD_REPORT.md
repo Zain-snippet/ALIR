@@ -13,6 +13,17 @@ The portable build uses `E:\ALIR\ALIR-App-0.3.0` and keeps the 0.2.1 deployment 
 
 The current PC has a single Intel GPU, so staged CUDA execution and CUDA model variants still require validation on an NVIDIA-equipped machine. Only the existing Qwen3 0.6B weights were available locally. Synthetic inference fixtures exercise the new loaders and token handling on CPU. They do not measure the quality or resource requirements of a full checkpoint.
 
+### 0.3.0 verification
+
+| Check | Result |
+| --- | --- |
+| Frontend | Svelte reported zero warnings and errors. All five frontend tests and the Vite production build passed. The packaged JavaScript was 35.74 kB gzipped. |
+| Inference | All 20 runtime unit tests, two real named-pipe tests, and crash and hang fixtures passed. Synthetic GGUF models exercised Llama, Mistral, and Gemma 3 generation. Synthetic Safetensors exercised sharded Llama and Mistral and single-file Gemma, Gemma 2, and Gemma 3 text generation. The downloaded Qwen3 model passed catalog and import inference, cancellation, context compaction, and the two-stage CPU comparison. The 32-token worker benchmark measured 11.61 tokens/s with 2,254 MiB peak worker commit. |
+| Desktop | All 11 Windows desktop tests passed, including Office extraction, Word round trip, OCR on an image and a rendered PDF, scoped project writes, stale revision rejection, and session and model import persistence. The existing GNU linker warning about multiple manifests remains. |
+| Project smoke test | In the staged app, the Qwen3 model read an excerpt from the selected test project, drafted a replacement, and saved it only after it was applied and reviewed. Save As created a separate DOCX, whose structure and text were verified from disk. |
+| Rollback | The previous 0.2.1 desktop, worker and loader matched their pre-update SHA-256 digests. The 0.3.0 worker and desktop use their own portable folder. |
+| Hosted Windows | The MSVC workflow passed the frontend and runtime suites, model-format fixtures, CUDA routing typecheck, desktop and worker builds, and desktop tests. The local build also verified the final Projects styling and launched the staged executable successfully. [Windows workflow](https://github.com/Zain-snippet/ALIR/actions/runs/52780394538) |
+
 ## ALIR 0.2.1 local model import
 
 Model Library can register an existing single-file GGUF through a native Windows picker. The import reads a bounded metadata header, checks the architecture and tokenizer family, and records model dimensions, path, and SHA-256 in the per-user model library. Hashing runs on a background thread. The worker checks the stored fingerprint on the handle it uses to load the model. **Remove from library** removes only the saved reference. The 0.2.1 portable executable has a separate folder and uses the same chat and settings directory as 0.2.0.

@@ -276,7 +276,8 @@
   .files li button { text-align: left; width: 100%; overflow-wrap: anywhere; }
   .files li button.current { background: #2f5380; }
   .actions { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin: 8px 0; }
-  button { white-space: normal; }
+  button { border: 0; border-radius: 6px; padding: 8px 11px; font: inherit; color: #fff; background: #2563eb; cursor: pointer; white-space: normal; }
+  button:disabled { opacity: 0.5; cursor: default; }
   .secondary { background: #26364f; }
   label { display: grid; gap: 6px; margin: 8px 0; }
   textarea, input { width: 100%; color: #e2e8f0; background: #090d16; border: 1px solid #35445f; border-radius: 6px; padding: 8px; }
