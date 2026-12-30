@@ -22,7 +22,25 @@ The current PC has a single Intel GPU, so staged CUDA execution and CUDA model v
 | Desktop | All 11 Windows desktop tests passed, including Office extraction, Word round trip, OCR on an image and a rendered PDF, scoped project writes, stale revision rejection, and session and model import persistence. The existing GNU linker warning about multiple manifests remains. |
 | Project smoke test | In the staged app, the Qwen3 model read an excerpt from the selected test project, drafted a replacement, and saved it only after it was applied and reviewed. Save As created a separate DOCX, whose structure and text were verified from disk. |
 | Rollback | The previous 0.2.1 desktop, worker and loader matched their pre-update SHA-256 digests. The 0.3.0 worker and desktop use their own portable folder. |
-| Hosted Windows | The MSVC workflow passed the frontend and runtime suites, model-format fixtures, CUDA routing typecheck, desktop and worker builds, and desktop tests. The local build also verified the final Projects styling and launched the staged executable successfully. [Windows workflow](https://github.com/Zain-snippet/ALIR/actions/runs/52780394538) |
+| Hosted Windows | The final 0.3.0 MSVC workflow passed the frontend and runtime suites, model-format fixtures, CUDA routing typecheck, desktop and worker builds, and desktop tests. The staged executable launched successfully on this PC. [Windows workflow](https://github.com/Zain-snippet/ALIR/actions/runs/52788009141) |
+
+### User-supplied Qwen3 8B follow-up
+
+The local `Qwen_Qwen3-8B-Q4_K_M.gguf` was 5,027,784,224 bytes. Its metadata identified Qwen3 8B, Q4_K_M, 36 layers, and a 32,768-token model context. ALIR 0.3.0's native CPU preflight estimates 10,125 MiB for this file at 4,096 tokens. This exceeds the requested 7 GB cap. The native engine uses a different cache and prefill path, so the requested settings were tested separately with the installed llama.cpp CLI (build 13171), offline on two CPU threads for the i5-7200U's two physical cores. That runner is independent of the ALIR executable.
+
+The test set zero GPU layers, no offload device, a 4,096-token context, 512-token batch and microbatch, and Q8_0 for both cache tensors with flash attention enabled. The output was limited by the context and end of turn. A Windows Job Object capped committed process memory at 7,000,000,000 bytes. The test also monitored resident memory and stopped if available system RAM stayed below the 384 MiB reserve. [Runner flag reference](https://github.com/ggml-org/llama.cpp/blob/master/tools/cli/README.md)
+
+| Run | Result |
+| --- | --- |
+| 4,096, default weight buffering | Stopped on low available system RAM before output. Peak sampled resident use was 3,839 MiB, peak worker commit was 3,303 MiB, and available system RAM fell to 279 MiB. |
+| 4,096, mapped weights with repacking disabled | Private commit fell to 597 MiB, with peak sampled resident use of 3,902 MiB. Windows available RAM fell to 256 MiB. The reserve stopped this run before output. |
+| 4,096, mapped weights with a 3,357 MiB resident ceiling | A larger resident ceiling still left too little physical RAM for Windows. The reserve stopped this run before output at a minimum of 302 MiB available. |
+| 4,096, mapped and paged weights | Completed the HTML request with peak resident use of 4,786 MiB, peak commit of 600 MiB, and at least 1,002 MiB of available system RAM. The working-set ceiling started at 2,610 MiB and was raised to 5,464 MiB after the user freed memory. Elapsed time was 845 seconds, mostly while paging weights from the SATA hard drive. The model output was validated as static HTML and saved to the user's Desktop. |
+| 8,192, mapped weights with repacking disabled | Replied `42` to a short arithmetic prompt. Elapsed time was 17.38 seconds, including startup. Peak resident use was 5,187 MiB, peak commit was 910 MiB, and at least 1,335 MiB remained available to Windows. |
+| 8,192, prompt longer than one batch | A 560-word test buffer followed by the arithmetic prompt returned `42`. The runner reported 7.4 prompt tokens/s. The run took 86.34 seconds, with peak resident use of 5,285 MiB, peak commit of 916 MiB, and at least 1,160 MiB available to Windows. |
+| 16,384, mapped weights with repacking disabled | Replied `42` to the same short prompt. Elapsed time was 9.50 seconds with a warmer file cache. Peak resident use was 5,799 MiB, peak commit was 1,531 MiB, and at least 772 MiB remained available to Windows. |
+
+The short-prompt runs check context allocation and generation. They do not measure inference speed on a nearly full context. The 8,192-token short-prompt run left more system headroom than 16,384.
 
 ## ALIR 0.2.1 local model import
 
