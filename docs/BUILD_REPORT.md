@@ -18,6 +18,19 @@ The optional CUDA build implements staged execution for the cataloged 0.6B model
 
 This Intel-only host cannot exercise NVIDIA CUDA or cross-device transfers. The planned hardware test selects two real DXGI adapter identities through `ALIR_TEST_CUDA_IDS`, uses `ALIR_TEST_MODEL` with the supplied GGUF, and runs the ignored `two_nvidia_adapters_run_the_same_model` integration test with `--features cuda`. Verify same-model output, alternative device order, denied and insufficient-budget adapters, mid-generation budget pressure, and cancellation. The staged loader is adapted from Candle under its MIT license. [Upstream Candle source](https://github.com/huggingface/candle/blob/59f8e903ca80a32ea7f8514b39748fc979e69e82/candle-transformers/src/models/quantized_qwen3.rs)
 
+### 0.2.0 verification
+
+| Check | Result |
+| --- | --- |
+| Frontend | Svelte typecheck and Vite production build passed. Five tests passed for independent chat state, context trimming, and file decoding. The frontend JS was 88.2 kB before compression. |
+| Worker and model | Eighteen runtime unit tests and the two actual named-pipe tests passed. The 0.6B model accepted a 540-token output budget, compacted a test history, cancelled a generation, and continued in the same worker. The measured 32-token benchmark ran at 11.50 tokens/s with two threads and 2,254 MiB of peak worker commit on this PC. |
+| Layered Qwen3 | The real GGUF produced the same greedy reply and token count through two 14-layer stages on CPU as through the existing single backend. Planner tests covered duplicates, insufficient budgets, and uneven placement. This verifies model execution across stage boundaries on CPU. CUDA devices and peer transfers still require hardware. |
+| Desktop and OCR | The local Windows GNU desktop build and all six desktop tests passed, including session persistence and recognition of `ALIR TEST` from a PNG by the installed Windows OCR engine. The GNU linker emitted the existing multiple-manifest resource warning. |
+| Portable deployment | `E:\ALIR\ALIR-App-0.2.0\ALIR-0.2.0.exe` started with the worker and WebView2 loader in its directory. The app found the supplied GGUF, accepted the default 2,560 MiB memory cap, and generated `2 + 2 equals 4.` on CPU with a 768-token context. Two test chats appeared in the sidebar and were stored in separate JSONL files. Switching to the empty chat showed an empty transcript. SHA-256 comparisons confirmed that the original 0.1.0 executable, worker, and loader are byte-for-byte unchanged. |
+| Hosted Windows MSVC checks | Passed frontend checks, runtime tests, the desktop and worker build, and desktop persistence tests. The CUDA routing typecheck ran with SDK-independent bindings. CUDA kernels and a full 0.2.0 installer were outside this workflow run. [Windows workflow](https://github.com/Zain-snippet/ALIR/actions/runs/52738436063) |
+
+The Windows smoke test used the 0.6B weights already on disk. The 1.7B model, full CUDA kernel build and physical two-GPU execution, and clean Windows installation remain unverified. File decoding and native image OCR passed automated tests. The attachment picker still needs a full desktop walkthrough.
+
 ## ALIR 0.1.0 local Qwen3 deployment
 
 The current implementation recognizes the Unsloth Qwen3 0.6B Q4_K_M file supplied under the workspace's `Models` directory. Its size is 396,705,472 bytes and its SHA-256 is `ac2d97712095a558e31573f62f466a3f9d93990898b0ec79d7c974c1780d524a`. The worker verifies this digest on the file handle used to load the weights. The tokenizer is read from GGUF metadata. The model artifact is excluded from Git and installers. [Publisher file listing](https://huggingface.co/unsloth/Qwen3-0.6B-GGUF/blob/main/Qwen3-0.6B-Q4_K_M.gguf)
