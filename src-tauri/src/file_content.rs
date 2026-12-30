@@ -194,6 +194,8 @@ fn archive_text(bytes: &[u8]) -> Result<String, String> {
     let mut docx = false;
     let mut opendocument = false;
     for name in archive.file_names() {
+        let name = name.map_err(display)?;
+        let name = name.as_ref();
         if listing.len() < 100 {
             listing.push(name.to_owned());
         }
@@ -306,11 +308,11 @@ fn xml_text(bytes: &[u8], kind: XmlKind) -> Result<String, String> {
                     out.push('\n');
                 }
             }
-            Event::End(tag) if matches!(tag.name().as_ref(), b"w:p" | b"a:p") => out.push('\n'),
-            Event::Empty(tag) if matches!(tag.name().as_ref(), b"w:tab" | b"text:tab") => {
+            Event::End(tag) if matches!(tag.name().as_ref(), "w:p" | "a:p") => out.push('\n'),
+            Event::Empty(tag) if matches!(tag.name().as_ref(), "w:tab" | "text:tab") => {
                 out.push('\t')
             }
-            Event::Empty(tag) if matches!(tag.name().as_ref(), b"w:br" | b"text:line-break") => {
+            Event::Empty(tag) if matches!(tag.name().as_ref(), "w:br" | "text:line-break") => {
                 out.push('\n')
             }
             Event::Eof => break,
@@ -324,11 +326,11 @@ fn xml_text(bytes: &[u8], kind: XmlKind) -> Result<String, String> {
     Ok(out)
 }
 
-fn content_tag(name: &[u8], kind: XmlKind) -> bool {
+fn content_tag(name: &str, kind: XmlKind) -> bool {
     match kind {
-        XmlKind::Word => name == b"w:t",
-        XmlKind::Slides => name == b"a:t",
-        XmlKind::OpenDocument => matches!(name, b"text:p" | b"text:h"),
+        XmlKind::Word => name == "w:t",
+        XmlKind::Slides => name == "a:t",
+        XmlKind::OpenDocument => matches!(name, "text:p" | "text:h"),
     }
 }
 
@@ -339,9 +341,9 @@ fn shared_strings(bytes: &[u8]) -> Result<Vec<String>, String> {
     let mut capturing = false;
     loop {
         match reader.read_event().map_err(display)? {
-            Event::Start(tag) if tag.local_name().as_ref() == b"t" => capturing = true,
-            Event::End(tag) if tag.local_name().as_ref() == b"t" => capturing = false,
-            Event::End(tag) if tag.local_name().as_ref() == b"si" => {
+            Event::Start(tag) if tag.local_name().as_ref() == "t" => capturing = true,
+            Event::End(tag) if tag.local_name().as_ref() == "t" => capturing = false,
+            Event::End(tag) if tag.local_name().as_ref() == "si" => {
                 values.push(std::mem::take(&mut current))
             }
             Event::Eof => return Ok(values),
@@ -359,23 +361,19 @@ fn worksheet(bytes: &[u8], strings: &[String]) -> Result<String, String> {
     let mut shared = false;
     loop {
         match reader.read_event().map_err(display)? {
-            Event::Start(tag) if tag.local_name().as_ref() == b"c" => {
+            Event::Start(tag) if tag.local_name().as_ref() == "c" => {
                 shared = tag
                     .try_get_attribute("t")
                     .map_err(display)?
-                    .is_some_and(|attr| attr.value.as_ref() == b"s");
+                    .is_some_and(|attr| attr.value.as_ref() == "s");
                 if let Some(reference) = tag.try_get_attribute("r").map_err(display)? {
-                    out.push_str(&String::from_utf8_lossy(&reference.value));
+                    out.push_str(&reference.value);
                     out.push('=');
                 }
             }
-            Event::Start(tag) if matches!(tag.local_name().as_ref(), b"t" | b"v") => {
-                capturing = true
-            }
-            Event::End(tag) if matches!(tag.local_name().as_ref(), b"t" | b"v") => {
-                capturing = false
-            }
-            Event::End(tag) if tag.local_name().as_ref() == b"c" => {
+            Event::Start(tag) if matches!(tag.local_name().as_ref(), "t" | "v") => capturing = true,
+            Event::End(tag) if matches!(tag.local_name().as_ref(), "t" | "v") => capturing = false,
+            Event::End(tag) if tag.local_name().as_ref() == "c" => {
                 let cell = if shared {
                     current
                         .parse::<usize>()
@@ -389,7 +387,7 @@ fn worksheet(bytes: &[u8], strings: &[String]) -> Result<String, String> {
                 out.push('\t');
                 current.clear();
             }
-            Event::End(tag) if tag.local_name().as_ref() == b"row" => out.push('\n'),
+            Event::End(tag) if tag.local_name().as_ref() == "row" => out.push('\n'),
             Event::Eof => break,
             event if capturing => append_xml(&mut current, event)?,
             _ => {}
@@ -403,18 +401,18 @@ fn worksheet(bytes: &[u8], strings: &[String]) -> Result<String, String> {
 
 fn append_xml(output: &mut String, event: Event<'_>) -> Result<(), String> {
     match event {
-        Event::Text(value) => output.push_str(&value.decode().map_err(display)?),
-        Event::CData(value) => output.push_str(&value.decode().map_err(display)?),
+        Event::Text(value) => output.push_str(&value),
+        Event::CData(value) => output.push_str(&value),
         Event::GeneralRef(reference) => {
             if let Some(character) = reference.resolve_char_ref().map_err(display)? {
                 output.push(character);
             } else {
                 match reference.as_ref() {
-                    b"amp" => output.push('&'),
-                    b"lt" => output.push('<'),
-                    b"gt" => output.push('>'),
-                    b"apos" => output.push('\''),
-                    b"quot" => output.push('"'),
+                    "amp" => output.push('&'),
+                    "lt" => output.push('<'),
+                    "gt" => output.push('>'),
+                    "apos" => output.push('\''),
+                    "quot" => output.push('"'),
                     _ => {}
                 }
             }

@@ -38,7 +38,7 @@ pub fn choose_folder(owner: usize) -> Result<Option<PathBuf>, String> {
         dialog
             .SetTitle(w!("Open a project folder"))
             .map_err(display)?;
-        if let Err(error) = dialog.Show(HWND(owner as *mut _)) {
+        if let Err(error) = dialog.Show(Some(HWND(owner as *mut _))) {
             return if error.code().0 as u32 == 0x800704c7 {
                 Ok(None)
             } else {
