@@ -3,9 +3,18 @@ import { invoke } from '@tauri-apps/api/core';
 export const MAX_ATTACHMENTS = 6;
 export const MAX_ATTACHMENT_BYTES = 16 * 1024;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
+const MAX_DOCUMENT_BYTES = 24 * 1024 * 1024;
+const EXCERPT_BYTES = 10 * 1024;
 const encoder = new TextEncoder();
 
-export type Attachment = { id: string; name: string; kind: 'text' | 'ocr'; text: string };
+export type Attachment = { id: string; name: string; kind: 'text' | 'ocr' | 'document' | 'metadata'; text: string };
+
+export function fileExcerpt(text: string, limit = EXCERPT_BYTES): string {
+  const bytes = encoder.encode(text);
+  if (bytes.length <= limit) return text;
+  const excerpt = new TextDecoder().decode(bytes.subarray(0, Math.max(0, limit - 32)), { stream: true });
+  return `${excerpt}\n[File excerpt shortened]`;
+}
 
 export function decodeText(bytes: ArrayBuffer): string {
   if (bytes.byteLength > MAX_ATTACHMENT_BYTES) throw new Error('Text attachments must be 16 KiB or smaller. Choose an excerpt.');
@@ -29,7 +38,7 @@ export function promptWithAttachments(prompt: string, attachments: Attachment[])
   if (attachments.length === 0) return prompt;
   return [prompt, ...attachments.map((file) => {
     const name = file.name.replace(/[\r\n]+/g, ' ');
-    const type = file.kind === 'ocr' ? 'Image text (OCR)' : 'File';
+    const type = file.kind === 'ocr' ? 'Image text (OCR)' : file.kind === 'metadata' ? 'File metadata' : 'File';
     return `[${type} ${JSON.stringify(name)}]\n${file.text}\n[End attachment]`;
   })].join('\n\n');
 }
@@ -37,9 +46,21 @@ export function promptWithAttachments(prompt: string, attachments: Attachment[])
 export async function readAttachment(file: File): Promise<Attachment> {
   const name = file.name.slice(0, 250);
   const id = crypto.randomUUID();
-  if (!/^image\/(png|jpeg|webp|bmp|gif)$/i.test(file.type)) {
-    if (file.size > MAX_ATTACHMENT_BYTES) throw new Error('Text attachments must be 16 KiB or smaller. Choose an excerpt.');
-    return { id, name, kind: 'text', text: decodeText(await file.arrayBuffer()) };
+  if (!/^image\/(png|jpeg|webp|bmp|gif)$/i.test(file.type) && !/\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name)) {
+    const sample = await file.slice(0, EXCERPT_BYTES).arrayBuffer();
+    const bytes = new Uint8Array(sample);
+    const signature = String.fromCharCode(...bytes.slice(0, 5));
+    if (file.size <= MAX_DOCUMENT_BYTES && (signature.startsWith('%PDF-') || signature.startsWith('PK\x03\x04'))) {
+      const result = await invoke<{ kind: string; text: string }>('read_document', await file.arrayBuffer());
+      return { id, name, kind: 'document', text: fileExcerpt(result.text) };
+    }
+    try {
+      const text = decodeText(sample);
+      return { id, name, kind: 'text', text: sample.byteLength < file.size ? `${text}\n[File excerpt]` : text };
+    } catch {
+      const header = [...bytes.slice(0, 32)].map((byte) => byte.toString(16).padStart(2, '0')).join(' ');
+      return { id, name, kind: 'metadata', text: `${file.size} bytes\nFirst bytes: ${header || '(empty)'}\nNo text was extracted.` };
+    }
   }
   if (file.size > MAX_IMAGE_BYTES) throw new Error('Images must be 12 MiB or smaller.');
   const image = await createImageBitmap(file);
@@ -56,7 +77,7 @@ export async function readAttachment(file: File): Promise<Attachment> {
     const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/jpeg', 0.9));
     if (!blob) throw new Error('The image could not be encoded for local OCR.');
     const text = await invoke<string>('read_image_text', await blob.arrayBuffer());
-    return { id, name, kind: 'ocr', text };
+    return { id, name, kind: 'ocr', text: fileExcerpt(text) };
   } finally {
     image.close();
   }

@@ -5,6 +5,8 @@ mod chat_store;
 #[cfg(windows)]
 mod diagnostics;
 #[cfg(windows)]
+mod file_content;
+#[cfg(windows)]
 mod image_ocr;
 #[cfg(windows)]
 mod inference;
@@ -12,6 +14,10 @@ mod inference;
 mod model_files;
 #[cfg(windows)]
 mod model_import;
+#[cfg(windows)]
+mod native_files;
+#[cfg(windows)]
+mod projects;
 #[cfg(windows)]
 mod resources;
 
@@ -46,6 +52,12 @@ fn main() {
             chat_store::save_local_chat,
             chat_store::delete_local_chat,
             image_ocr::read_image_text,
+            file_content::read_document,
+            projects::open_project,
+            projects::list_project_files,
+            projects::read_project_file,
+            projects::save_project_file,
+            projects::save_text_as,
             resources::resource_permissions,
             resources::apply_resource_permissions,
             inference::model_library,

@@ -1,5 +1,5 @@
 param(
-    [string]$Destination = (Join-Path $PSScriptRoot '../../ALIR-App-0.2.1'),
+    [string]$Destination = (Join-Path $PSScriptRoot '../../ALIR-App-0.3.0'),
     [switch]$Build
 )
 
@@ -21,7 +21,7 @@ try {
     $worker = Get-Item -LiteralPath 'target/inference/alir-worker.exe'
     $destinationPath = [IO.Path]::GetFullPath($Destination, $repository)
     New-Item -ItemType Directory -Path $destinationPath -Force | Out-Null
-    $desktopName = 'ALIR-0.2.1.exe'
+    $desktopName = 'ALIR-0.3.0.exe'
     Copy-Item -LiteralPath $desktop.FullName -Destination (Join-Path $destinationPath $desktopName)
     Copy-Item -LiteralPath $worker.FullName -Destination (Join-Path $destinationPath $worker.Name)
     $webviewLoader = Join-Path $desktop.DirectoryName 'WebView2Loader.dll'

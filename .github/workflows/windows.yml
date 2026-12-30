@@ -44,6 +44,8 @@ jobs:
         run: cargo fmt --all -- --check
       - name: Run runtime unit tests
         run: cargo test --locked -p alir-runtime --lib
+      - name: Test local model formats
+        run: cargo test --locked -p alir-runtime --test model_formats
       - name: Typecheck CUDA adapter routing
         run: cargo check --locked -p alir-runtime --features cuda-routing
       - name: Build the desktop and worker

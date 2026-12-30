@@ -4,11 +4,14 @@
   import { gib, readTelemetry, scanHardware, temperature, type HardwareReport, type TelemetrySample } from './hardware';
   import ResourcePanel from './ResourcePanel.svelte';
   import RuntimePanels from './RuntimePanels.svelte';
+  import ProjectPanel from './ProjectPanel.svelte';
+  import type { Attachment } from './attachments';
 
   let status = $state('Connecting to the worker…');
   let failure = $state(false);
   let checking = $state(false);
-  let page = $state<'dashboard' | 'diagnostics' | 'resources' | 'chat' | 'models' | 'monitoring'>('dashboard');
+  let page = $state<'dashboard' | 'diagnostics' | 'resources' | 'chat' | 'models' | 'monitoring' | 'projects'>('dashboard');
+  let projectAttachment = $state<Attachment>();
   let report = $state<HardwareReport>();
   let telemetry = $state<TelemetrySample>();
   let history = $state<TelemetrySample[]>([]);
@@ -99,6 +102,7 @@
     <nav aria-label="Panels">
       <button class={{ active: page === 'dashboard' }} aria-current={page === 'dashboard' ? 'page' : undefined} onclick={() => { page = 'dashboard'; }}>Dashboard</button>
       <button class={{ active: page === 'chat' }} aria-current={page === 'chat' ? 'page' : undefined} onclick={() => { page = 'chat'; }}>Chat Workspace</button>
+      <button class={{ active: page === 'projects' }} aria-current={page === 'projects' ? 'page' : undefined} onclick={() => { page = 'projects'; }}>Projects</button>
       <button class={{ active: page === 'models' }} aria-current={page === 'models' ? 'page' : undefined} onclick={() => { page = 'models'; }}>Model Library</button>
       <button class={{ active: page === 'resources' }} aria-current={page === 'resources' ? 'page' : undefined} onclick={() => { page = 'resources'; }}>Resource Control</button>
       <button class={{ active: page === 'monitoring' }} aria-current={page === 'monitoring' ? 'page' : undefined} onclick={() => { page = 'monitoring'; }}>Monitoring</button>
@@ -181,7 +185,8 @@
         </section>
       {/if}
     {/if}
-    <RuntimePanels {page} {report} {history} navigate={(next) => { page = next; }} />
+    <ProjectPanel visible={page === 'projects'} onAttach={(file) => { projectAttachment = file; page = 'chat'; }} />
+    <RuntimePanels {page} {report} {history} {projectAttachment} navigate={(next) => { page = next; }} />
   </main>
 </div>
 

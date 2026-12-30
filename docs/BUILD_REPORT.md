@@ -1,5 +1,18 @@
 # ALIR V1 build report
 
+## ALIR 0.3.0 projects and model formats
+
+The portable build uses `E:\ALIR\ALIR-App-0.3.0` and keeps the 0.2.1 deployment in its existing folder. Both use the saved chat and settings directory. Version 0.3 reads the 0.2.1 import list and writes its expanded manifest to a separate file.
+
+| Area | Implementation |
+| --- | --- |
+| GGUF | Qwen2, dense Qwen3, Llama, Mistral, and Gemma 3 text paths. An adjacent `tokenizer.json` can supply the matching vocabulary where the embedded format is unsupported. The Gemma 3 loader uses the requested context for rotary allocations, shares them by attention type, and applies the sliding window at inference. |
+| Safetensors | Standard F32, F16, and BF16 checkpoints for the supported dense text families. Import accepts a single weight file or the local `model.safetensors.index.json`. The filename manifest, `config.json`, `tokenizer.json`, and each shard are checked locally. Preflight estimates decoded tensor size. The worker verifies each asset and uses the same RAM and device limits as GGUF. |
+| Project files | Open a local folder with the Windows picker. Browse and preview files, attach excerpts to existing chats, or draft one file using the loaded model. The editor saves on explicit action, rejects paths outside the project or through linked entries, and verifies an existing file's revision before replacing its content. Chat replies and other text can be exported through Save As. New text and basic DOCX files can be created. |
+| Extraction | Plain text with BOM-aware decoding, PNG and JPEG OCR in projects, PDF OCR on the first four pages, text from DOCX, XLSX, PPTX, and OpenDocument ZIP packages, and a ZIP member listing. Extracted text, not the original binary data, enters the model context. Unknown binaries expose metadata. Binary editing, rich document round-trip editing, and audio or video transcription are outside this build. |
+
+The current PC has a single Intel GPU, so staged CUDA execution and CUDA model variants still require validation on an NVIDIA-equipped machine. Only the existing Qwen3 0.6B weights were available locally. Synthetic inference fixtures exercise the new loaders and token handling on CPU. They do not measure the quality or resource requirements of a full checkpoint.
+
 ## ALIR 0.2.1 local model import
 
 Model Library can register an existing single-file GGUF through a native Windows picker. The import reads a bounded metadata header, checks the architecture and tokenizer family, and records model dimensions, path, and SHA-256 in the per-user model library. Hashing runs on a background thread. The worker checks the stored fingerprint on the handle it uses to load the model. **Remove from library** removes only the saved reference. The 0.2.1 portable executable has a separate folder and uses the same chat and settings directory as 0.2.0.

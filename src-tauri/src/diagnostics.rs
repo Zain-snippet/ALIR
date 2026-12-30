@@ -19,6 +19,7 @@ pub fn setup(app: &mut App) -> Result<(), Box<dyn Error>> {
     let data_dir = app.path().app_local_data_dir()?;
     std::fs::create_dir_all(&data_dir)?;
     app.manage(ResourceState::open(&data_dir));
+    app.manage(crate::projects::ProjectState::default());
     let inference = Inference::open(&data_dir);
     app.manage(inference.clone());
     let mut telemetry = Telemetry::default();

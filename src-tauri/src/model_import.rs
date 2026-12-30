@@ -1,5 +1,5 @@
 use crate::inference::{Core, Inference};
-use alir_runtime::{catalog::ModelEntry, local_gguf};
+use alir_runtime::{catalog::ModelEntry, local_gguf, local_weights};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
@@ -37,11 +37,17 @@ pub struct Imported {
 }
 
 fn path(core: &Core) -> PathBuf {
-    core.data_dir.join("imported-models.json")
+    core.data_dir.join("imported-models-v2.json")
 }
 
 pub fn entries(core: &Core) -> Result<Vec<Imported>, String> {
-    let file = match File::open(path(core)) {
+    let current = path(core);
+    let file = match File::open(&current).or_else(|error| {
+        if error.kind() != std::io::ErrorKind::NotFound {
+            return Err(error);
+        }
+        File::open(core.data_dir.join("imported-models.json"))
+    }) {
         Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
         Err(error) => return Err(format!("Could not open the local model library. {error}")),
@@ -78,13 +84,21 @@ fn import(core: &Core, path: PathBuf) -> Result<String, String> {
             && path.is_absolute()
     };
     if !on_drive(&path) {
-        return Err("Choose a GGUF file on a local drive.".into());
+        return Err("Choose a model file on a local drive.".into());
     }
     let resolved = path.canonicalize().map_err(|error| error.to_string())?;
     if !on_drive(&resolved) {
-        return Err("Choose a GGUF file on a local drive.".into());
+        return Err("Choose a model file on a local drive.".into());
     }
-    let entry = local_gguf::inspect(&resolved).map_err(|error| format!("{error:#}"))?;
+    let entry = if path
+        .extension()
+        .is_some_and(|suffix| suffix.eq_ignore_ascii_case("gguf"))
+    {
+        local_gguf::inspect(&resolved)
+    } else {
+        local_weights::inspect(&resolved)
+    }
+    .map_err(|error| format!("{error:#}"))?;
     let id = entry.id.clone();
     let _write = core
         .model_imports
@@ -97,10 +111,11 @@ fn import(core: &Core, path: PathBuf) -> Result<String, String> {
     Ok(id)
 }
 
-fn choose_gguf(owner: usize) -> Result<Option<PathBuf>, String> {
-    let filter: Vec<u16> = "GGUF model files\0*.gguf\0All files\0*.*\0\0"
-        .encode_utf16()
-        .collect();
+fn choose_model(owner: usize) -> Result<Option<PathBuf>, String> {
+    let filter: Vec<u16> =
+        "Local model files\0*.gguf;*.safetensors;model.safetensors.index.json\0All files\0*.*\0\0"
+            .encode_utf16()
+            .collect();
     let mut buffer = vec![0_u16; 32_768];
     let mut options = OPENFILENAMEW {
         lStructSize: std::mem::size_of::<OPENFILENAMEW>() as u32,
@@ -137,7 +152,7 @@ pub async fn import_local_model(
     let owner = window.hwnd().map_err(|error| error.to_string())?.0 as usize;
     let core = inference.0.clone();
     tauri::async_runtime::spawn_blocking(move || {
-        choose_gguf(owner)?
+        choose_model(owner)?
             .map(|path| import(&core, path))
             .transpose()
     })

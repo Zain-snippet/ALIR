@@ -17,4 +17,7 @@ tauri = "2"
 getrandom = "0.3"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-windows = { version = "0.62", features = ["Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_WinRT", "Win32_UI_Controls_Dialogs"] }
+sha2 = "0.10"
+quick-xml = "0.43"
+zip = { version = "9.10.1", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+windows = { version = "0.62", features = ["Data_Pdf", "Foundation_Collections", "Graphics_Imaging", "Media_Ocr", "Storage_Streams", "Win32_System_Com", "Win32_System_WinRT", "Win32_UI_Controls_Dialogs", "Win32_UI_Shell"] }

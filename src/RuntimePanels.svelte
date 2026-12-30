@@ -7,9 +7,9 @@
 
   import { attachmentBytes, MAX_ATTACHMENTS, MAX_ATTACHMENT_BYTES, promptWithAttachments, readAttachment, type Attachment } from './attachments';
 
-  type Page = 'dashboard' | 'diagnostics' | 'resources' | 'chat' | 'models' | 'monitoring';
-  let { page, report, history, navigate }: { page: Page; report: HardwareReport | undefined;
-    history: TelemetrySample[]; navigate: (page: Page) => void } = $props();
+  type Page = 'dashboard' | 'diagnostics' | 'resources' | 'chat' | 'models' | 'monitoring' | 'projects';
+  let { page, report, history, navigate, projectAttachment }: { page: Page; report: HardwareReport | undefined;
+    history: TelemetrySample[]; navigate: (page: Page) => void; projectAttachment?: Attachment } = $props();
   let runtime = $state<Runtime>();
   let catalog = $state<Library>();
   let path = $state('');
@@ -37,6 +37,8 @@
   let chatLoading = $state(true);
   let attachmentLoading = $state(false);
   let attachments = $state<Attachment[]>([]);
+  let lastProjectFile = '';
+  let replyExport = $state('');
   const queuedAttachments = new Map<string | null, Attachment[]>();
   let writeQueue = Promise.resolve();
   let rename = $state(false);
@@ -56,6 +58,25 @@
     { page: 'monitoring', label: 'Benchmark or skip' },
     { page: 'chat', label: 'Start chatting' },
   ] as const;
+
+  $effect(() => {
+    if (!projectAttachment || projectAttachment.id === lastProjectFile || chatLoading || chatBusy || attachmentLoading) return;
+    const next = [...attachments, projectAttachment];
+    lastProjectFile = projectAttachment.id;
+    if (next.length > MAX_ATTACHMENTS || attachmentBytes(next) > MAX_ATTACHMENT_BYTES) {
+      error = 'Remove an attachment before adding this project excerpt.';
+      return;
+    }
+    attachments = next;
+  });
+
+  async function exportReply(text: string) {
+    replyExport = '';
+    try {
+      const path = await invoke<string | null>('save_text_as', { name: 'alir-reply.md', text });
+      if (path) replyExport = `Saved to ${path}`;
+    } catch (failure) { replyExport = String(failure); }
+  }
 
   async function refreshLibrary(initial = false, modelId = catalog?.entry.id) {
     const request = ++libraryRequest;
@@ -374,7 +395,7 @@
     <button disabled={commandBusy || chatBusy} onclick={addModel}>Add local model</button>
     {#if importingModel}<span role="status">Waiting for a file or checking the selected model…</span>{/if}
   </div>
-  <p class="muted">Choose a single Qwen2 or dense Qwen3 text model in GGUF format. The file stays where it is.</p>
+  <p class="muted">Import compatible Qwen, Llama, Mistral, or Gemma text weights. Safetensors needs its config.json and tokenizer.json in the same folder.</p>
   {#if catalog}
     {#if catalog.importsError}<p role="alert">{catalog.importsError}</p>{/if}
     <section aria-label="Model">
@@ -387,14 +408,14 @@
         </select>
       </label>
       <h2>{catalog.entry.name}</h2>
-      <p>{catalog.entry.architecture} · {catalog.entry.quantization} · {Math.round(catalog.entry.modelBytes / 1024 ** 2)} MiB on disk</p>
+      <p>{catalog.entry.architecture} · {catalog.weightFormat === 'gguf' ? `GGUF ${catalog.entry.quantization}` : 'Safetensors'} · {Math.round(catalog.entry.modelBytes / 1024 ** 2)} MiB on disk</p>
       <p class="muted">{catalog.imported ? 'Imported from this PC' : `Catalog v${catalog.catalogVersion}`} · SHA-256 is checked before load.</p>
       <form onsubmit={(event) => {
         event.preventDefault();
         const adapterIds = target === 'split' ? $state.snapshot(splitAdapters) : target ? [target] : [];
         void command('load_local_model', { path, context, adapterIds, modelId: catalog?.entry.id });
       }}>
-        <label>Model file <input bind:value={path} readonly={catalog.imported} required placeholder="Full path to the GGUF file" /></label>
+        <label>Model file <input bind:value={path} readonly={catalog.imported} required placeholder="Full path to the model file" /></label>
         <div class="actions">
           <label>Context tokens <input type="number" required min="256" max={catalog.maxContext} step="1" bind:value={context} /></label>
           <label>Device
@@ -515,6 +536,9 @@
         <article class={{ user: turn.role === 'user' }}>
           <strong>{turn.role === 'user' ? 'You' : 'ALIR'}</strong>
           <p>{turn.content}</p>
+          {#if turn.role === 'assistant'}
+            <button class="secondary" onclick={() => { void exportReply(turn.content); }}>Save reply as…</button>
+          {/if}
         </article>
       {/each}
       {#if pendingPrompt}<article class="user"><strong>You</strong><p>{pendingPrompt}</p></article>{/if}
@@ -525,13 +549,13 @@
     <label>Your message <textarea rows="4" maxlength="16000" bind:value={draft} required={!attachments.length} disabled={chatBusy || chatLoading}></textarea></label>
     <label>Attach files <input type="file" multiple onchange={(event) => { void addFiles(event); }}
       disabled={chatBusy || chatLoading || attachmentLoading} /></label>
-    <p class="muted">Source and text files are included as text. Windows OCR reads text from images. Attachments are saved as text in this chat file.</p>
+    <p class="muted">Attach text, Office documents, PDFs, images, or binary file metadata. Excerpts are stored with this chat.</p>
     {#if attachmentLoading}<p role="status">Reading attachments…</p>{/if}
     {#if attachments.length}
       <ul aria-label="Attachments">
         {#each attachments as file (file.id)}
           <li>
-            <details><summary>{file.name}{file.kind === 'ocr' ? ' · extracted text' : ''}</summary><pre>{file.text}</pre></details>
+            <details><summary>{file.name}{file.kind === 'metadata' ? ' · metadata' : file.kind !== 'text' ? ' · extracted text' : ''}</summary><pre>{file.text}</pre></details>
             <button type="button" class="secondary" disabled={chatBusy || attachmentLoading}
               onclick={() => { attachments = attachments.filter(({ id }) => id !== file.id); }}>Remove attachment</button>
           </li>
@@ -549,6 +573,7 @@
   </form>
   {#if activeChat?.contextStart}<p class="muted">{activeChat.contextStart / 2} earlier turns excluded from the model context.</p>{/if}
   {#if storageError}<p role="alert" class="warning">{storageError}</p>{/if}
+  {#if replyExport}<p role="status">{replyExport}</p>{/if}
   {#if chatBusy}<p role="status">Generating locally…</p>{/if}
   {#if result}
     <p role="status">{result.promptTokens} prompt tokens · {result.generatedTokens} generated ·

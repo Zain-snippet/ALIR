@@ -1,4 +1,5 @@
 use tauri::ipc::{InvokeBody, Request};
+use windows::Data::Pdf::{PdfDocument, PdfPageRenderOptions};
 use windows::Graphics::Imaging::{BitmapDecoder, BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Storage::Streams::{DataWriter, InMemoryRandomAccessStream};
@@ -29,13 +30,17 @@ impl Drop for Apartment {
     }
 }
 
-fn recognize(bytes: &[u8]) -> Result<String, String> {
+pub fn recognize(bytes: &[u8]) -> Result<String, String> {
     if !bytes.starts_with(b"\x89PNG\r\n\x1a\n") && !bytes.starts_with(b"\xff\xd8\xff") {
         return Err("Image OCR accepts PNG and JPEG data.".into());
     }
     // SAFETY: initialize a multithreaded WinRT apartment on the blocking task thread.
     unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(display)?;
     let _apartment = Apartment;
+    recognize_stream(&input_stream(bytes)?)
+}
+
+fn input_stream(bytes: &[u8]) -> Result<InMemoryRandomAccessStream, String> {
     let stream = InMemoryRandomAccessStream::new().map_err(display)?;
     let writer = DataWriter::new().map_err(display)?;
     writer.WriteBytes(bytes).map_err(display)?;
@@ -48,7 +53,11 @@ fn recognize(bytes: &[u8]) -> Result<String, String> {
         return Err("Windows did not read the full image".into());
     }
     stream.Seek(0).map_err(display)?;
-    let decoder = BitmapDecoder::CreateAsync(&stream)
+    Ok(stream)
+}
+
+fn recognize_stream(stream: &InMemoryRandomAccessStream) -> Result<String, String> {
+    let decoder = BitmapDecoder::CreateAsync(stream)
         .and_then(|operation| operation.join())
         .map_err(display)?;
     let limit = MAX_IMAGE_SIDE.min(OcrEngine::MaxImageDimension().map_err(display)?);
@@ -91,6 +100,45 @@ fn recognize(bytes: &[u8]) -> Result<String, String> {
     Ok(text)
 }
 
+pub fn pdf_text(bytes: &[u8]) -> Result<String, String> {
+    unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(display)?;
+    let _apartment = Apartment;
+    let input = input_stream(bytes)?;
+    let pdf = PdfDocument::LoadFromStreamAsync(&input)
+        .and_then(|operation| operation.join())
+        .map_err(display)?;
+    let pages = pdf.PageCount().map_err(display)?;
+    let mut text = String::new();
+    for index in 0..pages.min(4) {
+        let page = pdf.GetPage(index).map_err(display)?;
+        let size = page.Size().map_err(display)?;
+        let max = size.Width.max(size.Height);
+        if !max.is_finite() || max <= 0.0 {
+            return Err("Invalid PDF page size".into());
+        }
+        let scale = (MAX_IMAGE_SIDE - 2) as f32 / max;
+        let options = PdfPageRenderOptions::new().map_err(display)?;
+        options
+            .SetDestinationWidth((size.Width * scale).round().max(1.0) as u32)
+            .map_err(display)?;
+        options
+            .SetDestinationHeight((size.Height * scale).round().max(1.0) as u32)
+            .map_err(display)?;
+        let output = InMemoryRandomAccessStream::new().map_err(display)?;
+        page.RenderWithOptionsToStreamAsync(&output, &options)
+            .and_then(|operation| operation.join())
+            .map_err(display)?;
+        output.Seek(0).map_err(display)?;
+        let recognized = recognize_stream(&output).unwrap_or_else(|error| format!("[{error}]"));
+        text.push_str(&format!("Page {}\n{recognized}\n\n", index + 1));
+        page.Close().map_err(display)?;
+    }
+    if pages > 4 {
+        text.push_str(&format!("[Showing the first 4 of {pages} pages.]"));
+    }
+    Ok(text)
+}
+
 fn display(error: windows::core::Error) -> String {
     format!("Windows OCR: {error}")
 }
@@ -106,6 +154,35 @@ mod tests {
                 .unwrap_err()
                 .contains("PNG and JPEG")
         );
+    }
+
+    #[test]
+    #[ignore = "requires the local Windows PDF renderer and English OCR language"]
+    fn reads_text_from_a_rendered_pdf_page() {
+        let content = "BT /F1 54 Tf 42 200 Td (ALIR TEST) Tj ET";
+        let objects = [
+            "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>".to_owned(),
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 400 400] /Resources << /Font << /F1 4 0 R >> >> /Contents 5 0 R >>".to_owned(),
+            "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_owned(),
+            format!("<< /Length {} >>\nstream\n{content}\nendstream", content.len()),
+        ];
+        let mut pdf = String::from("%PDF-1.4\n");
+        let mut offsets = Vec::new();
+        for (index, object) in objects.iter().enumerate() {
+            offsets.push(pdf.len());
+            pdf.push_str(&format!("{} 0 obj\n{object}\nendobj\n", index + 1));
+        }
+        let xref = pdf.len();
+        pdf.push_str("xref\n0 6\n0000000000 65535 f \n");
+        for offset in offsets {
+            pdf.push_str(&format!("{offset:010} 00000 n \n"));
+        }
+        pdf.push_str(&format!(
+            "trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n"
+        ));
+        let text = pdf_text(pdf.as_bytes()).unwrap();
+        assert!(text.contains("ALIR TEST"), "{text}");
     }
 
     #[test]

@@ -44,6 +44,41 @@ pub struct LocalGeometry {
     pub vocab: u64,
     pub kv_width: u64,
     pub max_context: usize,
+    #[serde(default)]
+    pub format: WeightFormat,
+    #[serde(default)]
+    pub assets: Vec<ModelAsset>,
+    #[serde(default)]
+    pub chat: Option<ChatFormat>,
+    #[serde(default)]
+    pub dense_f32_bytes: Option<u64>,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WeightFormat {
+    #[default]
+    Gguf,
+    Safetensors,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ChatFormat {
+    Qwen2,
+    Qwen3,
+    Llama3,
+    Llama2,
+    Mistral,
+    Gemma,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ModelAsset {
+    pub name: String,
+    pub bytes: u64,
+    pub sha256: String,
 }
 
 pub fn catalog() -> &'static Catalog {
@@ -93,6 +128,42 @@ pub(crate) fn fingerprint(file: &mut File, bytes: u64) -> Result<String> {
     Ok(format!("{:x}", sha.finalize()))
 }
 
+impl ModelAsset {
+    pub fn inspect(path: &Path, name: String, max_bytes: u64) -> Result<Self> {
+        let mut file = open_read_only(path)?;
+        let meta = file.metadata()?;
+        ensure!(
+            meta.is_file() && (1..=max_bytes).contains(&meta.len()),
+            "Invalid size for {name}"
+        );
+        Ok(Self {
+            name,
+            bytes: meta.len(),
+            sha256: fingerprint(&mut file, meta.len())?,
+        })
+    }
+
+    pub fn open_verified(&self, directory: &Path) -> Result<File> {
+        ensure!(
+            Path::new(&self.name)
+                .file_name()
+                .is_some_and(|name| name == self.name.as_str())
+                && !self.name.contains([':', '/', '\\']),
+            "Invalid model asset name"
+        );
+        let mut file = open_read_only(&directory.join(&self.name))
+            .with_context(|| format!("Open {}", self.name))?;
+        ensure!(
+            file.metadata()?.is_file()
+                && file.metadata()?.len() == self.bytes
+                && fingerprint(&mut file, self.bytes)? == self.sha256,
+            "{} changed. Import the model again.",
+            self.name
+        );
+        Ok(file)
+    }
+}
+
 #[cfg(windows)]
 pub(crate) fn open_read_only(path: &Path) -> std::io::Result<File> {
     use std::os::windows::fs::OpenOptionsExt;
@@ -113,6 +184,24 @@ pub fn estimated_memory(context: usize) -> Result<u64> {
 }
 
 impl ModelEntry {
+    pub fn weight_format(&self) -> WeightFormat {
+        self.local
+            .as_ref()
+            .map_or(WeightFormat::Gguf, |local| local.format)
+    }
+
+    pub fn chat_format(&self) -> ChatFormat {
+        self.local.as_ref().and_then(|local| local.chat).unwrap_or(
+            match self.architecture.as_str() {
+                "qwen2" => ChatFormat::Qwen2,
+                "qwen3" => ChatFormat::Qwen3,
+                "mistral" => ChatFormat::Mistral,
+                "llama" => ChatFormat::Llama3,
+                _ => ChatFormat::Gemma,
+            },
+        )
+    }
+
     pub fn max_context(&self) -> usize {
         self.local
             .as_ref()
@@ -125,14 +214,20 @@ impl ModelEntry {
         self.estimated_tensor_memory(
             context,
             (1292 + if self.embedding_length > 1024 { 512 } else { 0 }) * MIB,
+            4,
         )
     }
 
     pub fn estimated_gpu(&self, context: usize) -> Result<u64> {
-        self.estimated_tensor_memory(context, 192 * MIB)
+        self.estimated_tensor_memory(context, 192 * MIB, 2)
     }
 
-    fn estimated_tensor_memory(&self, context: usize, workspace: u64) -> Result<u64> {
+    fn estimated_tensor_memory(
+        &self,
+        context: usize,
+        workspace: u64,
+        float_bytes: u64,
+    ) -> Result<u64> {
         validate_context(context)?;
         ensure!(
             context <= self.max_context(),
@@ -143,18 +238,31 @@ impl ModelEntry {
             .local
             .as_ref()
             .map_or((151_936, 8 * 128), |local| (local.vocab, local.kv_width));
-        let embedding = vocab
-            .saturating_mul(self.embedding_length)
-            .saturating_mul(4);
-        let kv = (context as u64)
+        let dense = self.weight_format() == WeightFormat::Safetensors;
+        let kv_elements = (context as u64)
             .saturating_mul(self.layers as u64)
             .saturating_mul(kv_width)
-            .saturating_mul(8);
-        Ok(self
-            .model_bytes
-            .saturating_add(embedding)
-            .saturating_add(kv)
-            .saturating_add(workspace))
+            .saturating_mul(2);
+        let (weights, kv) = if dense {
+            let bytes = self
+                .local
+                .as_ref()
+                .and_then(|local| local.dense_f32_bytes)
+                .unwrap_or_else(|| self.model_bytes.saturating_mul(2));
+            (
+                (bytes / 4).saturating_mul(float_bytes),
+                kv_elements.saturating_mul(float_bytes),
+            )
+        } else {
+            let embedding = vocab
+                .saturating_mul(self.embedding_length)
+                .saturating_mul(4);
+            (
+                self.model_bytes.saturating_add(embedding),
+                kv_elements.saturating_mul(4),
+            )
+        };
+        Ok(weights.saturating_add(kv).saturating_add(workspace))
     }
 }
 

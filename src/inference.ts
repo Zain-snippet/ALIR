@@ -35,6 +35,7 @@ export type Library = {
   catalogVersion: number;
   localPath: string;
   managedModel: boolean;
+  weightFormat: 'gguf' | 'safetensors';
   defaultContext: number;
   maxContext: number;
   estimatedRamMib: number;

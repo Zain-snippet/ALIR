@@ -246,6 +246,7 @@ pub struct ModelView {
     catalog_version: u16,
     local_path: String,
     managed_model: bool,
+    weight_format: catalog::WeightFormat,
     default_context: usize,
     max_context: usize,
     estimated_ram_mib: u64,
@@ -309,6 +310,7 @@ fn library(core: &Core, id: Option<&str>) -> Result<ModelView, String> {
         .map_err(string)?
         .div_ceil(MIB);
     Ok(ModelView {
+        weight_format: entry.weight_format(),
         entry,
         catalog_version: catalog::catalog().version,
         local_path: path
@@ -400,11 +402,11 @@ pub async fn load_local_model(
             .lock()
             .map_err(|_| "Runtime status unavailable")?
             .profile;
-        if !std::fs::metadata(&path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.len() == entry.model_bytes)
+        if !std::fs::metadata(&path).is_ok_and(|metadata| metadata.is_file()
+            && (entry.weight_format() == catalog::WeightFormat::Safetensors || metadata.len() == entry.model_bytes))
         {
             return Err(if entry.local.is_some() {
-                "The imported GGUF is missing or has changed. Use Add local model to select it again."
+                "The imported model is missing or has changed. Use Add local model to select it again."
             } else {
                 "Choose a matching local GGUF file for this model."
             }.into());

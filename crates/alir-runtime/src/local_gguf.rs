@@ -1,4 +1,4 @@
-use crate::catalog::{self, LocalGeometry, ModelEntry};
+use crate::catalog::{self, ChatFormat, LocalGeometry, ModelAsset, ModelEntry, WeightFormat};
 use anyhow::{Context, Result, bail, ensure};
 use std::{
     collections::BTreeMap,
@@ -7,13 +7,13 @@ use std::{
 };
 
 const METADATA_LIMIT: u64 = 128 * 1024 * 1024;
-const ARCHITECTURES: [&str; 2] = ["qwen2", "qwen3"];
+const ARCHITECTURES: [&str; 5] = ["qwen2", "qwen3", "llama", "mistral", "gemma3"];
 
 pub fn inspect(path: &Path) -> Result<ModelEntry> {
     ensure!(
         path.extension()
             .is_some_and(|suffix| suffix.eq_ignore_ascii_case("gguf")),
-        "Choose a single .gguf file. This build loads text-only Qwen2 and Qwen3 GGUF models."
+        "Choose a single .gguf model file."
     );
     let mut file = catalog::open_read_only(path).context("Could not open the model file")?;
     let metadata = file.metadata()?;
@@ -31,18 +31,28 @@ pub fn inspect(path: &Path) -> Result<ModelEntry> {
         .context("GGUF is missing its model architecture")?;
     ensure!(
         ARCHITECTURES.contains(&architecture.as_str()),
-        "This build cannot run the {architecture} architecture. Supported architectures are Qwen2 and dense Qwen3."
+        "This GGUF architecture is unsupported ({architecture}). Choose Qwen2, dense Qwen3, Llama, Mistral, or Gemma 3 text weights."
     );
     ensure!(
         numbers.get("split.count").copied().unwrap_or(1) == 1,
         "Choose an unsplit GGUF file"
     );
-    ensure!(
-        strings
-            .get("tokenizer.ggml.model")
-            .is_some_and(|name| name == "gpt2"),
-        "The GGUF must include a compatible Qwen tokenizer"
-    );
+    let embedded_bpe = strings
+        .get("tokenizer.ggml.model")
+        .is_some_and(|name| name == "gpt2");
+    let mut assets = Vec::new();
+    let tokenizer = path.with_file_name("tokenizer.json");
+    if !embedded_bpe || tokenizer.is_file() {
+        ensure!(
+            tokenizer.is_file(),
+            "Place the matching tokenizer.json beside this GGUF. Its embedded tokenizer is not supported by the current Candle build."
+        );
+        assets.push(ModelAsset::inspect(
+            &tokenizer,
+            "tokenizer.json".into(),
+            48 * 1024 * 1024,
+        )?);
+    }
 
     let required = |key: &str| {
         numbers
@@ -67,7 +77,7 @@ pub fn inspect(path: &Path) -> Result<ModelEntry> {
             && (1..=2_000_000).contains(&vocab),
         "The GGUF model dimensions are invalid"
     );
-    let head_width = if architecture == "qwen3" {
+    let head_width = if matches!(architecture.as_str(), "qwen3" | "gemma3") {
         geometry("attention.key_length")?
     } else {
         ensure!(
@@ -90,6 +100,20 @@ pub fn inspect(path: &Path) -> Result<ModelEntry> {
         .context("Missing model name")?
         .to_string_lossy()
         .into_owned();
+    let mistral = architecture == "mistral"
+        || ["general.name", "general.basename"]
+            .iter()
+            .filter_map(|key| strings.get(*key))
+            .any(|value| value.to_ascii_lowercase().contains("mistral"))
+        || name.to_ascii_lowercase().contains("mistral");
+    let chat = match architecture.as_str() {
+        "qwen2" => ChatFormat::Qwen2,
+        "qwen3" => ChatFormat::Qwen3,
+        "gemma3" => ChatFormat::Gemma,
+        _ if mistral => ChatFormat::Mistral,
+        _ if embedded_bpe => ChatFormat::Llama3,
+        _ => ChatFormat::Llama2,
+    };
     let sha256 = catalog::fingerprint(&mut file, model_bytes)?;
     Ok(ModelEntry {
         id: format!("local-{sha256}"),
@@ -107,6 +131,10 @@ pub fn inspect(path: &Path) -> Result<ModelEntry> {
             vocab,
             kv_width: kv_heads * head_width,
             max_context,
+            chat: Some(chat),
+            format: WeightFormat::Gguf,
+            assets,
+            dense_f32_bytes: None,
         }),
     })
 }
@@ -216,7 +244,10 @@ impl<R: Read + Seek> Header<R> {
             match kind {
                 8 if matches!(
                     key.as_str(),
-                    "general.architecture" | "tokenizer.ggml.model"
+                    "general.architecture"
+                        | "general.name"
+                        | "general.basename"
+                        | "tokenizer.ggml.model"
                 ) =>
                 {
                     ensure!(
